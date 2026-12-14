@@ -1,0 +1,1 @@
+{"status":"degraded","checks":{"database":"ok","redis":"ok","storage":"error","reverb":"ok","queue":"ok (lag=0)"},"checked_at":"2026-12-14T05:00:48+00:00"}

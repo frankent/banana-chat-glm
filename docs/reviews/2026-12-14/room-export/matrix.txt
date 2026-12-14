@@ -1,0 +1,22 @@
+ws=01m9sepnfkcsqrw6f1bmv68813 room=01m9sepng9047t9xfchq7e285y roomB=01m9seqr6vv6n3d1refh2ekv7v
+E01    health                                                     503
+E03    API-249 issue token (201, plaintext once)                  201
+E05    API-247 default read (latest page, ascending)              200
+E06    API-247 after_seq=3 (catch-up poll)                        200
+E07    API-247 before_seq=4 (page backwards)                      200
+E08    API-247 limit=2 (latest two)                               200
+E08b   API-247 limit=101 (422)                                    422
+E09    no bearer (401 REXT_TOKEN_INVALID)                         401
+E10    malformed bearer rex_short (401)                           401
+E11    well-formed unknown token (401, no oracle)                 401
+E12a   issue Design-room token                                    201
+E12    token of Design on Engineering path (403 REXT_ROOM_MISMATCH) 403
+E13    Design token on its own path (200)                         200
+E14    unknown room ULID (404 NOT_FOUND)                          404
+E15    expired token (401 REXT_TOKEN_EXPIRED)                     401
+E16    somchai (plain member) issues (403 ROOM_FORBIDDEN)         403000
+E17    API-248 list tokens (masked, newest first)                 200
+E18    API-250 revoke (204)                                       204
+E19    revoked token reads (401, same code as unknown)            401
+E20    revoke again (idempotent 204)                              204
+E21    audit rows (see responses/E21-audit.txt)                   ok

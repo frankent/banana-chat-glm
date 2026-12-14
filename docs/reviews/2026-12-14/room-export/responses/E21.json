@@ -1,0 +1,8 @@
+room_export.token_issued actor=user ctx={"name":"e2e summarizer"}
+room_export.messages_read actor=system ctx={"count":5,"last_seq":5,"first_seq":1,"token_name":"e2e summarizer"}
+room_export.messages_read actor=system ctx={"count":2,"last_seq":5,"first_seq":4,"token_name":"e2e summarizer"}
+room_export.messages_read actor=system ctx={"count":3,"last_seq":3,"first_seq":1,"token_name":"e2e summarizer"}
+room_export.messages_read actor=system ctx={"count":2,"last_seq":5,"first_seq":4,"token_name":"e2e summarizer"}
+room_export.token_issued actor=user ctx={"name":"design digest"}
+room_export.messages_read actor=system ctx={"count":1,"last_seq":1,"first_seq":1,"token_name":"design digest"}
+room_export.token_revoked actor=user ctx=[]
