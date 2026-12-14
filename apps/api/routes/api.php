@@ -17,6 +17,8 @@ use App\Http\Controllers\Api\V1\PublicChatAgentController;
 use App\Http\Controllers\Api\V1\PublicChatPartnerController;
 use App\Http\Controllers\Api\V1\PublicChatVisitorController;
 use App\Http\Controllers\Api\V1\RoomController;
+use App\Http\Controllers\Api\V1\RoomExportController;
+use App\Http\Controllers\Api\V1\RoomExportTokenController;
 use App\Http\Controllers\Api\V1\RoomToolsController;
 use App\Http\Controllers\Api\V1\SearchController;
 use App\Http\Controllers\Api\V1\UploadController;
@@ -202,6 +204,21 @@ Route::prefix('v1')->group(function (): void {
             ->where('code', $pchatCode)->middleware('throttle:pchat-visitor-write'); // API-216
     });
 
+    // ---- ROOM EXPORT — FR-REXT / DEC-107. MACHINE TIER, BEARER ROOM TOKEN ----
+    // An external summarizer integration reads ONE room through ONE token:
+    // no user session, no X-Workspace-Id — VerifyRoomExportToken establishes
+    // the workspace from the token row itself (the same not-a-guard contract
+    // as the partner HMAC tier above). The `export/` prefix is load-bearing
+    // for the same reason `partner/` is: it keeps the machine route from ever
+    // sharing a path with a member route disambiguated only by a regex.
+    // The limiter is NAMED and keyed on the token (sha1 of the bearer — the
+    // raw credential never lands in a cache key), falling back to IP for
+    // bearless probers, because one summarizer calls from one server.
+    Route::prefix('export')->middleware(['export.token', 'throttle:export-read'])->group(function (): void {
+        Route::get('/rooms/{room}/messages', [RoomExportController::class, 'messages'])
+            ->whereUlid('room'); // API-247
+    });
+
     Route::middleware(['auth:api', 'account.active', 'password.fresh', 'workspace.context'])->group(function (): void {
         Route::get('/meetings', [MeetingController::class, 'index']);
         Route::post('/meetings', [MeetingController::class, 'create'])->middleware('throttle:10,1');
@@ -302,6 +319,16 @@ Route::prefix('v1')->group(function (): void {
         Route::delete('/rooms/{room}/members/{userId}', [RoomController::class, 'removeMember'])->whereUlid(['room', 'userId']);
         Route::patch('/rooms/{room}/members/{userId}', [RoomController::class, 'updateMemberRole'])->whereUlid(['room', 'userId']);
         Route::post('/rooms/{room}/leave', [RoomController::class, 'leave'])->whereUlid('room');
+
+        // FR-REXT / DEC-107 — read-only export tokens for this room
+        // (API-248..250). Room admin+ or ws admin+ (RoomPolicy::isRoomAdmin);
+        // the token itself is the machine credential — listed masked, the
+        // plaintext exists only in the API-249 issuance response.
+        Route::get('/rooms/{room}/export-tokens', [RoomExportTokenController::class, 'index'])->whereUlid('room'); // API-248
+        Route::post('/rooms/{room}/export-tokens', [RoomExportTokenController::class, 'store'])
+            ->whereUlid('room')->middleware('throttle:export-issue'); // API-249
+        Route::delete('/rooms/{room}/export-tokens/{tokenId}', [RoomExportTokenController::class, 'destroy'])
+            ->whereUlid(['room', 'tokenId']); // API-250
 
         Route::get('/rooms/{room}/messages', [MessageController::class, 'index'])->whereUlid('room');
         Route::post('/rooms/{room}/messages', [MessageController::class, 'store'])->whereUlid('room');

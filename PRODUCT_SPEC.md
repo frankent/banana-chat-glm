@@ -677,6 +677,22 @@ Unique: `(room_id, seq)`, `(room_id, sender_kind, client_message_id)` — ทุ
 `room_id` FK public_chat_rooms cascade, `user_id` FK users cascade, `workspace_id` FK workspaces cascade, `last_read_seq int default 0`, `updated_at` — PK `(room_id, user_id)`
 read pointer ต่อ agent (ไม่ใช่ต่อห้อง) ใช้คำนวณ `unread_count` ใน API-220/221; `needs_reply` ระดับคิวยังคำนวณจาก `last_visitor_seq`/`last_agent_seq` ของห้องเพื่อให้ลำดับคิวเหมือนกันทุกคน
 
+#### `room_export_tokens` (FR-REXT — §5.19)
+| column | type | notes |
+|---|---|---|
+| id | ulid PK | |
+| workspace_id | FK workspaces cascade | denormalised จากห้อง — machine tier ใช้เป็น scope ตอน resolve ห้อง |
+| room_id | FK rooms cascade | **binding = scope**: token อ่านได้ห้องเดียวคือห้องนี้ (FR-REXT-003) |
+| name | varchar(80) | ชื่อที่ผู้ดูแลตั้งให้ integration (อ้างอิงภายใน) |
+| token_hash | char(64) UNIQUE | `sha256(plaintext)` hex — **hash ไม่ใช่ ciphertext** (DEC-107): verify ด้วยการ lookup แบบ equality จึงไม่ต้องมี key material ที่ APP_KEY; model `$hidden` — ไม่มี endpoint/ฟิลด์ Filament ใดอ่านคืน |
+| token_last4 | char(4) | แสดงผลอย่างเดียว `****abcd` (คู่ขนานกับ `public_chat_api_keys.secret_last4`) |
+| created_by | FK users nullOnDelete | ผู้ที่กดออก token (room admin+ / ws admin / system admin) |
+| expires_at | timestamptz NULL | NULL = ไม่หมดอายุ; เลยกำหนดแล้ว → 401 `REXT_TOKEN_EXPIRED` |
+| last_used_at | timestamptz NULL | เขียนอย่างมาก 1 ครั้ง/นาที/token (graft 7 เดียวกับ `public_chat_api_keys`) — สถิติการอ่านตัวจริงคือ audit row |
+| revoked_at | timestamptz NULL | เพิกถอนแล้ว = UPDATE แถว ไม่เคย DELETE (audit + provenance อยู่ครบ — FR-PCHAT-032 precedent) |
+
+Index: UNIQUE `token_hash` · `(room_id, revoked_at)` · `(workspace_id, created_at)` — plaintext (`rex_` + 64 hex) ปรากฏเพียงครั้งเดียวใน issuance response / Filament notification ตอนออก token; ไม่มี endpoint ใดอ่านคืนได้ (เสียแล้ว → revoke + ออกใหม่)
+
 ### 4.3 Retention / Purge Jobs
 | Job | ความถี่ | ทำอะไร |
 |---|---|---|
@@ -1742,6 +1758,25 @@ API-200..203 (partner, HMAC); API-210..216 (visitor, unauthenticated, code-scope
 
 ---
 
+## 5.19 REXT — room export / read-only message API (DEC-107)
+
+A customer wants to **auto-summarize a group room's messages** for stakeholders. The summarizer is a machine, not a person: it holds ONE bearer token issued for ONE room, reads that room's transcript on a schedule, and nothing else. REXT is the smallest credential surface that makes this true — a `room_export_tokens` row whose `room_id` IS the scope, verified by `VerifyRoomExportToken` (alias `export.token`, the same not-a-guard contract as the partner HMAC tier: no `User` behind it, never an `AuthenticationException`, every failure a `REXT_*` `ApiException`).
+
+The token is a per-room bearer credential: `rex_` + 64 lowercase hex (68 chars — a shape secret scanners can pattern-match), stored as its **sha256 digest** (DEC-107 — verification is an equality lookup, so a digest at rest is strictly better than DEC-062's APP_KEY ciphertext: a DB dump without APP_KEY yields nothing usable, and no decrypt step exists on this path at all). The plaintext exists exactly once — the API-249 issuance response / the Filament one-time notification — and no field ever reads `token_hash` back. Issuance is an act **by a person** (member tier: room admin+ via `RoomPolicy::isRoomAdmin`; Filament: system admin), never by a token holder. Revocation is a row UPDATE (`revoked_at`), never a delete — the audit trail and the room provenance survive.
+
+| ID | Acceptance criteria | Tests |
+|---|---|---|
+| FR-REXT-001 | A room's owner/admin (or ws admin+/owner, or system admin via Filament) issues a named export token for that room: `POST /rooms/{room}/export-tokens` → 201 with the plaintext **exactly once** (`data.token.token`), everything else masked (`token_last4`); optional `expires_at` (must be a future date, else 422). At rest: sha256 in `token_hash`, 4-char hint in `token_last4`. One `room_export.token_issued` audit row (actor, token target, name + room context — never the plaintext nor the digest). | TC-REXT-001,005,006,012,050 |
+| FR-REXT-002 | Issuance is administration, not participation: `RoomPolicy::isRoomAdmin` — room owner/admin for that room, ws admin+/owner (membership optional, exactly like the room-settings path), or system admin. A plain room MEMBER cannot mint a read credential for the room they chat in (403 `ROOM_FORBIDDEN`). Both DM parties are `RoomRole::Member`, so a DM's tokens are a ws-admin act. The Filament resource (cross-workspace ops view) re-checks `is_system_admin` + active status per call through `ModerationService::authorize()`, issues through the same `RoomExportTokenService` (one code path, one audit shape), shows the plaintext in a persistent one-time notification with the server-side-only warning, and offers Revoke and Rotate (revoke + reissue; a future `expires_at` carries over, a past one is dropped — copying it would mint an already-dead token, dropping it silently would extend a time-boxed credential forever). | TC-REXT-002,011,050,052..055 |
+| FR-REXT-003 | `GET /api/v1/export/rooms/{room}/messages?after_seq&before_seq&limit` (API-247) reads ONE room through ONE token: the middleware establishes the workspace from the token row itself (`WorkspaceContext::set($ws, null)` — a summarizer is a member of nothing), then the controller binds the **path room against the token room**. Cursor semantics are API-041's verbatim minus `around_seq` (a sweep never jumps to a search hit): default/before = latest page ascending, after = catch-up ascending, `limit` ≤100 default 50, `{data:{room:{id,name,type,last_seq}, messages[], has_more_before, has_more_after}}`. Messages serialize via `MessageSerializer::toArray` with NO viewer overlay — `reactions`/`my_reaction` keys absent (FR-MSG-012(c)), sender identity included (who said what is the point), deleted rows keep their seq tombstone, system rows carry `system_event`. Path room ≠ token room → 403 `REXT_ROOM_MISMATCH`; unknown/deleted/cross-workspace room → 404 (workspace-scoped resolution — no oracle); expired secret room → 410 `ROOM_EXPIRED` (FR-ROOM-012 parity, checked before the mismatch guard). | TC-REXT-020..026,035..038 |
+| FR-REXT-004 | Verification is fail-closed, cheapest first, in this order: bearer present + `\Arex_[0-9a-f]{64}\z` shape (never `^..$` — `$` also matches before a trailing newline) → sha256 lookup (no global scopes — the token IS what establishes the workspace) → not revoked → not past `expires_at` → token's workspace still exists. Unknown, revoked and workspace-gone share ONE code `REXT_TOKEN_INVALID` (401): an unauthenticated prober must not learn which tokens exist. Expired gets its own `REXT_TOKEN_EXPIRED` because the holder always knows their own expiry — telling them is kind, not a leak. On success: `WorkspaceContext::set`, throttled `last_used_at` (≤1 write/min/token) and the token on the request attribute; the room binding is the controller's job (only place that resolves both sides). **An archived workspace still reads** — the tier is read-only end to end (unlike the HMAC tier which demands Active because partners WRITE). | TC-REXT-030..034,039,041 |
+| FR-REXT-005 | Every successful sweep writes one append-only `room_export.messages_read` audit row: token id + name, room, count, served seq window, the cursors asked for, `has_more_after`, user agent (≤200) and IP (`ActorType::System`, target = the token; `actor_id` NULL — a machine client is not a person). Failed reads (401/403/404/410) write NOTHING — the trail records what a valid credential consumed, and a prober burning bad tokens cannot inflate it. This row is the usage source of truth; there is deliberately no `use_count` column drifting beside it. Rate limits are **named** limiters: `export-read` 120/min keyed on `sha1(bearer)` (never the raw credential in a cache key; IP fallback for bearless probers), `export-issue` 10/min per user. | TC-REXT-020,039,040,042 |
+| FR-REXT-006 | Management: `GET /rooms/{room}/export-tokens` lists masked (revoked included, newest first — `created_at` + ULID tiebreak — capped 100); `DELETE /rooms/{room}/export-tokens/{tokenId}` revokes, idempotent 204 (a retried DELETE must not 404 or double-audit; the service no-ops on an already-revoked row). The token resolves **by room + id**, never by id alone — room A's admin guessing room B's ULID through A's path gets 404. Soft-deleted room → 404 on all three member routes while the token row survives the soft delete. The Filament list shows `****last4`, workspace + room, state badge (Active/Expired/Revoked), never edit/delete (rotate instead), and the one-time token page carries `Cache-Control: no-store`. | TC-REXT-003,004,007..010,051,052,055 |
+
+TASK-BE-REXT: the migration, `RoomExportToken` model, `RoomExportTokenService`, `VerifyRoomExportToken` + `export.token` alias, the two controllers, the four routes (API-247..250), the two limiters and the `RoomExportTokenResource`. TASK-QA-REXT: TC-REXT-001..055. No web/mobile UI in this increment (phase 2); the customer wires the API themselves.
+
+---
+
 ## 6. Permission Matrix
 
 สัญลักษณ์: ✅ ทำได้ · ❌ ไม่ได้ · 🔒 ทำได้ตาม `room.settings` · Ⓢ = System Admin (ผ่าน Admin Panel เท่านั้น ไม่ผ่าน client API)
@@ -1817,6 +1852,17 @@ API-200..203 (partner, HMAC); API-210..216 (visitor, unauthenticated, code-scope
 
 > Implementation: Laravel Policies `WorkspacePolicy`, `RoomPolicy`, `MessagePolicy`, `AttachmentPolicy`, `AiConversationPolicy`, `AiMemoryPolicy` — ทุกเซลล์ในตารางนี้ต้องมี unit test (TC-PERM-001..070) แบบ table-driven
 
+### 6.6 ระดับ Room Export (FR-REXT — §5.19)
+Ⓣ = ผู้ถือ export token ของห้องหนึ่ง (machine — ไม่ใช่ member ไม่ใช่ user; token ที่ออกให้ห้องใดอ่านได้ห้องนั้นเท่านั้น)
+
+| Action | Ⓣ | Member | Room Admin/Owner | WS Admin/Owner | Ⓢ |
+|---|---|---|---|---|---|
+| อ่าน messages ของห้อง (API-247, ห้องของ token เท่านั้น) | ✅ | ❌ (ต้องถือ token) | ❌ (ต้องถือ token) | ❌ (ต้องถือ token) | ❌ (ต้องถือ token) |
+| ออก token ให้ห้อง (API-249) | ❌ | ❌ | ✅ | ✅ (ไม่ต้องอยู่ในห้อง) | ✅ (Filament) |
+| ดูรายการ token (masked, API-248) | ❌ | ❌ (403 `ROOM_FORBIDDEN`) | ✅ | ✅ | ✅ (Filament) |
+| เพิกถอน token (API-250 / Filament) | ❌ | ❌ | ✅ (เฉพาะ token ของห้องตน — ULID ของห้องอื่นในพาธ = 404) | ✅ | ✅ |
+| หมุน token (revoke + reissue) | ❌ | ❌ | ❌ (member tier ไม่มี — rotate ผ่าน Filament) | ❌ | ✅ |
+
 ---
 
 ## 7. API Conventions
@@ -1860,6 +1906,9 @@ AI_NOT_GENERATING, AI_MEMORY_DISABLED,
 PCHAT_DISABLED (503), PCHAT_ROOM_NOT_FOUND (404), PCHAT_ROOM_CLOSED (409), PCHAT_LINK_EXPIRED (410),
 PCHAT_INVALID_TRANSITION (422), PCHAT_SIGNED_IN (403 — member bearer บน visitor route, FR-PCHAT-013),
 API_KEY_INVALID (401), API_SIGNATURE_INVALID (401), API_TIMESTAMP_SKEW (401), API_NONCE_REPLAYED (409),
+REXT_TOKEN_INVALID (401 — bearer ไม่มี/ผิดรูป/ไม่รู้จัก/ถูกยกเลิก — code เดียวกันทั้งสามกรณี ไม่ให้ oracle, FR-REXT-004),
+REXT_TOKEN_EXPIRED (401 — past `expires_at`, `details.expires_at` แนบมาด้วย),
+REXT_ROOM_MISMATCH (403 — path room ≠ token room, FR-REXT-003),
 NOT_FOUND, VALIDATION_FAILED, RATE_LIMITED, APP_UPDATE_REQUIRED, INTERNAL_ERROR
 ```
 
@@ -2099,6 +2148,28 @@ bearer ที่ใช้ไม่ได้/หมดอายุ = 401 `AUTH_TO
 | API-227 | GET | `/public-chat/summary` | auth ws | — | 200 `{summary:{new, in_progress, problem, done, mine, needs_reply}, feature_enabled}` — **หกตัวนับ ไม่ใช่สี่ และห่ออยู่ใต้ `summary`** · ไม่มี feature gate | PCHAT-003/005 |
 | API-228 | POST | `/public-chat/rooms/{id}/read` | auth ws | `{seq}` | 200 `{room_id, last_read_seq, unread_count}` — **มี `room_id` ด้วย** · monotonic ระดับฐานข้อมูล (upsert `GREATEST`) seq ต่ำกว่าเดิมเป็น no-op และค่าที่คืนคือ pointer ที่มีผลจริง · **ไม่มี feature gate** จึงใช้ได้แม้ปิดฟีเจอร์ | PCHAT-010 |
 | (EVT-085) | POST | `/public-chat/rooms/{id}/typing` | auth ws | — (body ถูกมองข้ามทั้งก้อน) | **202 `{ok:true}`** · route ที่ ship จริงแต่หายไปจากเอกสารฉบับก่อน · ส่งทั้ง frame ฝั่ง visitor (`sender_kind` อย่างเดียว) และฝั่ง staff (`sender_kind` + ตัวตน agent) · 429 (`pchat-agent-typing` 60/min แยก budget จากการส่งข้อความ) · 503 | PCHAT-016 |
+
+---
+
+### 8.11 Room Export (FR-REXT — §5.19)
+
+`[export]` = `Authorization: Bearer rex_<64 hex>` — token ต่อห้องที่ `VerifyRoomExportToken` ตรวจเอง (alias `export.token`, not-a-guard เดียวกับ `[hmac]`: ไม่มี session, ไม่มี `X-Workspace-Id`, workspace ถูก establish จากแถว token) · ทุก error ใช้ envelope §7 (`error.code` = `REXT_*`) · success ใช้ envelope §7 ปกติ `{data}` — ต่างจาก §8.10 ที่ไม่ห่อ
+
+**Machine tier — ผู้ถือ token (summarizer integrations)**
+
+| ID | Method | Path | Guard | Body / Query | Response | FR |
+|---|---|---|---|---|---|---|
+| API-247 | GET | `/export/rooms/{room}/messages` | export token | `?after_seq&before_seq&limit(≤100, default 50)` — cursor semantics = API-041 แบบไม่มี `around_seq` | 200 `{room:{id,name,type,last_seq}, messages:[member serializer shape — **ไม่มี `reactions`/`my_reaction`** (no viewer), sender identity ครบ, tombstone คง seq, system row มี `system_event`], has_more_before, has_more_after}` — `after_seq` ชนะเมื่อส่งมาทั้งคู่ · 401 `REXT_TOKEN_INVALID` / `REXT_TOKEN_EXPIRED` (`details.expires_at`) · 403 `REXT_ROOM_MISMATCH` · 404 (ห้องไม่รู้จัก/soft-deleted/ของ ws อื่น — ผ่าน scope ของ token ไม่มี oracle) · 410 `ROOM_EXPIRED` (ห้องลับหมดอายุ — เช็คก่อน mismatch) · 429 (`export-read` 120/min ต่อ sha1(bearer)) · audit `room_export.messages_read` ทุก 200 (fail ไม่เขียน) | REXT-003/004/005 |
+
+**Member tier — คนออก/ดู/เพิกถอน token ของห้อง (auth + `X-Workspace-Id`)**
+
+| ID | Method | Path | Guard | Body / Query | Response | FR |
+|---|---|---|---|---|---|---|
+| API-248 | GET | `/rooms/{room}/export-tokens` | auth ws | — | 200 `{tokens:[{id, room_id, name, token_last4, created_by, expires_at?, last_used_at?, revoked_at?, created_at}]}` — **masked ทั้งหมด** (ไม่มี plaintext key บนแถวใด), revoked รวมอยู่, ล่าสุดขึ้นก่อน (`created_at` + ULID tiebreak) cap 100 · 403 `ROOM_FORBIDDEN` ถ้าไม่ใช่ room admin+ / ws admin+ · 404 ห้องไม่รู้จัก/ตาย | REXT-006 |
+| API-249 | POST | `/rooms/{room}/export-tokens` | auth ws + `export-issue` | `{name* ≤80, expires_at? (future date)}` | **201** `{token: {...แถวจาก API-248 บวก `token` = plaintext — จุดเดียวบน wire ที่ plaintext เกิด (rex_ + 64 hex)}}` · 422 validation · 429 (`export-issue` 10/min ต่อ user) · audit `room_export.token_issued` | REXT-001/002 |
+| API-250 | DELETE | `/rooms/{room}/export-tokens/{tokenId}` | auth ws | — | **204** — resolve ด้วย room + id (ULID ของห้องอื่นในพาธ = 404) · idempotent: revoke ซ้ำ = 204 ไม่มี audit แถวที่สอง · 403 `ROOM_FORBIDDEN` · audit `room_export.token_revoked` | REXT-006 |
+
+> Filament resource `room-export-tokens` (system admin, cross-workspace) = ออก (CreateAction `->using()`, plaintext ใน one-time persistent notification + no-store) / Revoke / Rotate — ไม่มี route API ของตัวเอง, ผ่าน service เดียวกับ member tier
 
 ---
 
@@ -3146,6 +3217,48 @@ bearer ที่ใช้ไม่ได้/หมดอายุ = 401 `AUTH_TO
 | TC-PCHAT-067 | api-client sends guest header / join / meeting / create payloads (`packages/api-client/src/public-chat.test.ts`) | Unit |
 | TC-PCHAT-050 | ลำดับตรวจสอบ: ไม่มี header → 401 ก่อนแตะ DB; key ไม่รู้จัก → 401 ก่อนถึง feature gate; feature gate ถูกเรียกหลังตรวจลายมือชื่อผ่านเท่านั้น (prober แยก "ฟีเจอร์เปิดอยู่ไหม" ไม่ได้) | Security |
 
+#### REXT (room export — §5.19)
+| TC | ทดสอบ | ชนิด |
+|---|---|---|
+| TC-REXT-001 | issue → 201, plaintext `rex_`+64hex ครั้งเดียว, sha256 ที่ at-rest, audit `token_issued` (ไม่มี plaintext/hash ใน context) | Feature |
+| TC-REXT-002 | สิทธิ์ออก: room owner/admin + ws admin (ไม่อยู่ในห้องก็ได้) → 201; member ธรรมดา → 403 `ROOM_FORBIDDEN`; คนของ ws อื่นตายที่ workspace.context | Feature |
+| TC-REXT-003 | list masked ทั้งหมด, ล่าสุดขึ้นก่อน, revoked รวมอยู่, ไม่มี plaintext ของ token ใดใน response | Feature |
+| TC-REXT-004 | list right: member ธรรมดา → 403 | Feature |
+| TC-REXT-005 | validation: name required/≤80, `expires_at` ต้องเป็นอนาคต; ห้อง soft-deleted → 404 | Feature |
+| TC-REXT-006 | `expires_at` round-trip ผ่าน issuance response | Feature |
+| TC-REXT-007 | revoke → 204 + audit + token ถูกรานต่อจากนั้น → 401 `REXT_TOKEN_INVALID` | Feature |
+| TC-REXT-008 | revoke idempotent — DELETE ซ้ำ 204, audit แถวเดียว | Feature |
+| TC-REXT-009 | revoke ด้วย room+id — ULID ของห้อง A ในพาธห้อง B → 404, list ของ B ไม่มี token ของ A | Feature |
+| TC-REXT-010 | ห้อง soft-deleted → 404 ทั้งสาม route; แถว token รอด soft delete | Feature |
+| TC-REXT-011 | DM: ทั้งสองฝ่ายเป็น Member → member ถูกรัน 403, ws owner 201 + machine tier อ่าน DM ได้ | Feature |
+| TC-REXT-012 | plaintext ไม่ถึง `audit_logs` ทั้ง lifecycle (issued+read+revoked = 3 แถว, ไม่มีค่า/digest) | Security |
+| TC-REXT-020 | happy path: envelope + room meta + ข้อความเรียงขึ้นพร้อม sender identity; ไม่มี `reactions`/`my_reaction`; audit `messages_read` ครบ context | Feature |
+| TC-REXT-021 | `after_seq` catch-up: message ใหม่กว่าเท่านั้น เรียงขึ้น; ที่ tip = ว่าง + flags ตรง | Feature |
+| TC-REXT-022 | `before_seq` กลับหน้าประวัติ | Feature |
+| TC-REXT-023 | limit: default = หน้าล่าสุด, explicit = หน้าล่าสุดเรียงขึ้น, 0/101 → 422 | Feature |
+| TC-REXT-024 | ข้อความที่ลบแล้วคง tombstone (seq + sender, `body:null`, `deleted_at`) — FR-MSG-003 parity | Feature |
+| TC-REXT-025 | `reply_to` snippet มาพร้อม parent (id/seq/sender_id/snippet/deleted) | Feature |
+| TC-REXT-026 | system row มาพร้อม `system_event` payload, `sender:null` | Feature |
+| TC-REXT-030 | ไม่มี bearer → 401 `REXT_TOKEN_INVALID` | Security |
+| TC-REXT-031 | bearer ผิดรูป (สั้น/prefixผิด/case/uppercase) + header ชื่อผิด → 401 ทั้งหมด | Security |
+| TC-REXT-032 | token รูปแบบถูกแต่ไม่รู้จัก → 401 (ไม่มี enumeration oracle) | Security |
+| TC-REXT-033 | revoked → 401 **code เดียวกับ** unknown | Security |
+| TC-REXT-034 | หมดอายุ → 401 `REXT_TOKEN_EXPIRED` + `details.expires_at` | Security |
+| TC-REXT-035 | binding: token ของห้อง A บนพาธห้อง B → 403 `REXT_ROOM_MISMATCH`; ห้องตัวเองยังใช้ได้ | Security |
+| TC-REXT-036 | ห้องของ ws อื่น → 404 ทั้งสองทิศทาง (ไม่มี cross-workspace oracle) | Security |
+| TC-REXT-037 | ห้อง soft-deleted → 404 แม้ token ยัง live | Feature |
+| TC-REXT-038 | ห้องลับหมดอายุ → 410 `ROOM_EXPIRED` (เช็คก่อน binding) | Feature |
+| TC-REXT-039 | `last_used_at` ถูกระstamp ครั้งเดียว + throttle 1 write/นาที; audit ยังเขียนทุก request | Feature |
+| TC-REXT-040 | ห้องว่าง → 200, 0 ข้อความ, audit count 0, seq null ทั้งสอง | Feature |
+| TC-REXT-041 | workspace archived ยังอ่านได้ (read-only tier) | Feature |
+| TC-REXT-042 | `user_agent` ลงใน audit context | Feature |
+| TC-REXT-050 | Filament issue: plaintext ใน notification ครั้งเดียว + คำเตือน server-side-only; ไม่ leak ใน model/state/table/page/audit; token ใช้จริงได้ | Feature |
+| TC-REXT-051 | หน้า token carries `Cache-Control: no-store` + Livewire back-button-cache middleware ลงทะเบียนจริง | Feature |
+| TC-REXT-052 | Filament revoke: แถวรูด, audit, read → 401, action หาย, แถวไม่ถูก delete | Feature |
+| TC-REXT-053 | Filament rotate: old revoked + plaintext ใหม่ครั้งเดียว + expiry อนาคต carry over | Feature |
+| TC-REXT-054 | rotate ไม่ปลุก deadline ที่เลยไปแล้ว (expiry ใหม่ = NULL) | Feature |
+| TC-REXT-055 | resource ไม่มี edit/delete; page = index เท่านั้น | Unit |
+
 #### PERM (table-driven policy tests)
 | TC | ทดสอบ |
 |---|---|
@@ -3383,6 +3496,7 @@ jobs:
 | FR-I18N-001 | — | — | WEB-040..042, CORE-037..038 |
 | FR-WEB-001 | — | — | WEB-071 |
 | FR-PCHAT-001..034 | 200–203, 210–216, 220–228 | 080–085 | PCHAT-001..051, CORE-061..068, WEB-072..077 |
+| FR-REXT-001..006 | 247–250 | — | REXT-001..055 |
 | FR-AI-001..020 | 100–119 | 050–057 | AI-001..121, CORE-040..050, WEB-060..070, MOB-050..056, ADM-057..066, PERM-061..070 |
 | Section 6 | — | — | PERM-001..070 |
 
@@ -3697,10 +3811,13 @@ Size: S ≤ 1 วัน · M 2–3 วัน · L 4–5 วัน · XL > 1 ส�
 | DEC-104 | **Password group rooms extend `public_chat_rooms` instead of a new bounded context (FR-PCHAT-040..042).** Changes specced 1:1 behaviour (DEC-060: one capability link = one conversation, no workspace identity): a `group` room is shared by many guests, each identified by display name after a room password. Chosen over a new table because transcript, realtime channels, uploads, staff queue and expiry already exist. Guards: `kind` column (default `support`), partner API still sees only support rooms, per-guest token (sha256) instead of per-link identity, per-guest rate bucket + x10 per-code ceiling, idempotency unique now includes `guest_id`. Re-entry by case-insensitive name is deliberate (no accounts) — anyone with the password can claim a name; accepted, the password is the trust boundary. Meetings reuse FR-MEET with a never-disclosed code. | 2026-11-02 |
 | DEC-105 | **Group-room UX redesign is presentation-only (FR-PCHAT-043).** No endpoint, schema or realtime change. Pure helpers (password generator/length guidance, expiry parsing) live in `packages/chat-core`. `MediaPanel` gains an `embedded` presentation and `initialMedia` (mic/camera start state) rather than a second video component, so the join effect and FR-CALL-007 stay single-sourced. "Forget this device" is client-only: the guest token is dropped locally, the server session is untouched. Skipped by design: device pickers/local preview in pre-join, presence roster, "welcome back" distinction (would need a `reentered` API field). | 2026-11-02 |
 | DEC-106 | **Composer Enter behaviour is a per-browser choice (FR-COMP-001).** Default stays Enter sends, Shift+Enter newline. A keyboard toggle next to Send switches to Enter newline, Ctrl/Cmd+Enter sends. Stored in localStorage (`bc.composer.enterSends`), not on the account, so it does not follow the user to other devices; the user chose this. Scoped to the main workspace composer only (public chat pages keep their own handling). IME composition never sends. | 2026-11-04 |
+| DEC-107 | **Room export is a per-ROOM bearer token verified by sha256 equality — not an APP_KEY ciphertext, not a guard, not a user (FR-REXT).** The customer's summarizer integration must read ONE room on a schedule: no session, no workspace header, no membership — so the token's `room_id` IS the scope and `VerifyRoomExportToken` (alias `export.token`) establishes the workspace from the token row itself, the same not-a-guard contract as the partner HMAC tier (`Auth::viaRequest` needs an `Authenticatable`; a server is not a person; every failure is a `REXT_*` `ApiException`, never an `AuthenticationException` that bootstrap would mislabel `AUTH_TOKEN_INVALID`). **(a) Hash, not DEC-062's encryption**: the HMAC secret must be recomputed into `hash_hmac()` per request, so it lives as key material encrypted under APP_KEY; the export token is verified by EQUALITY — `sha256(presented)` IS the lookup key — so a digest at rest is strictly better (DB dump without APP_KEY yields nothing usable; no decrypt step or APP_KEY-rotation failure mode exists on this path). Same family as access tokens (DEC-006). Plaintext (`rex_`+64 hex, scanner-pattern-matchable) exists exactly once: the API-249 response / Filament one-time notification; `token_last4` is display-only. **(b) One code for invalid** — unknown, revoked and workspace-gone share `REXT_TOKEN_INVALID` (no enumeration oracle); `REXT_TOKEN_EXPIRED` is separate because the holder always knows their own expiry. **(c) Revocation is a row UPDATE** (FR-PCHAT-032 precedent) so the audit trail and room provenance survive. **(d) Revocation is BY ROOM+id** — room A's admin cannot revoke room B's token through A's path. **(e) Read sweeps are audited per request** (`room_export.messages_read`, `ActorType::System`, target = token, actor NULL) and that row is the usage source of truth — no `use_count` column to drift; failed reads audit nothing so a prober cannot inflate the trail. **(f) Archived workspace still reads** — the tier is read-only end to end (the HMAC tier demands Active because partners WRITE; `WorkspaceContextMiddleware`'s own archived=read-only semantics apply here). **(g)** DMs: both parties are `RoomRole::Member` so issuance is a ws-admin act. **(h)** Limiters are NAMED and keyed on `sha1(bearer)` (raw credential never in a cache key) / per-user for issuance. **Rejected**: a guard + `Auth::viaRequest` (mislabels every failure); Crypt-encrypted secret (nothing needs the plaintext back); a workspace-level export token (blast radius = every room; per-room binding makes a leaked token one room); `use_count` column (a second copy of a fact the audit already has); numeric throttles (repo rule — named only). | 2026-12-14 |
 
 ---
 
 ## 16. Changelog
+
+2026-12-14 — FR-REXT / DEC-107: room export — read-only message API per room. `room_export_tokens` (sha256 at rest, `rex_`+64hex bearer), `VerifyRoomExportToken` machine tier (`GET /api/v1/export/rooms/{room}/messages`, API-247), member-tier management API-248..250, per-request `room_export.messages_read` audit, Filament `room-export-tokens` resource (issue/revoke/rotate, one-time notification), named limiters `export-read`/`export-issue`. Tests TC-REXT-001..055. No web/mobile UI (phase 2).
 
 2026-11-04 — FR-COMP-001 / DEC-106: composer Enter-to-send toggle (per browser, localStorage). Default unchanged. Ctrl/Cmd+Enter sends in newline mode. Tests TC-UI-COMP-001..003.
 
@@ -3733,6 +3850,7 @@ Size: S ≤ 1 วัน · M 2–3 วัน · L 4–5 วัน · XL > 1 ส�
 | 1.19.0 | 2026-10-10 | Claude | **Share ticket to chat, ticket links, link cards, external link previews (FR-KAN-007, FR-MSG-013, DEC-100, API-240..241, error `LINK_PREVIEW_INVALID`, settings `link_preview.enabled`/`link_preview.blocked_hosts`, limiters `board-card`/`link-preview`, TC-KAN-016..020, TC-MSG-084..098, TC-MEET-CARD-001, TC-CORE-069..075, TC-API-CLIENT-CARD-001, TC-WEB-TSHARE-001..008, TC-WEB-LINK-001..012)**: a share/pasted ticket, meeting or external URL is an ordinary text message the client upgrades to ONE card (chat-core `classifyLink`/`extractLinkCards`); ticket card from the slim API-240 and live via `board.changed`; meeting card from the existing lobby with Join in a new tab; external preview via a queued SSRF-guarded fetcher (DEC-100: per-hop checks, IP pinning, image re-encode, previews-worker egress requirement, residual one-time-link risk); `/support` and `/join` never carded. Deep link `?ws=` + login return whitelist. Slice S0 (foundation: types, i18n, api-client, chat-core, routes/limiters/settings, spec) landed first; controllers are 501 stubs until S1/S2. FR-MSG-010 "Link preview" and Appendix C updated. |
 | 1.20.0 | 2026-11-02 | Claude | **Password-protected public group rooms with guest re-entry and room video meeting (FR-PCHAT-040..042, DEC-104, API-217..219, API-242..246, TC-PCHAT-060..067)**: members create a group room (+optional meeting) in-app, guests join with room password + display name and re-enter as the same guest; password rotation revokes guests. Migrations `2026_11_02_000001/2`. Web + API + shared/api-client. Deploy: api + worker + web images; run migrations. |
 | 1.21.0 | 2026-11-02 | Claude | **Group-room UX redesign (FR-PCHAT-043, DEC-105)**: creation modal + success card, room-tools drawer, guest gate/chat redesign with EN/TH switch and "Forget this device", video pre-join + embedded split layout. Web + shared i18n + chat-core only; no API or migration. Deploy: web image. |
+| 1.22.0 | 2026-12-14 | Claude | **Room export — read-only message API with per-room tokens (FR-REXT, DEC-107, API-247..250, TC-REXT-001..055)**: a customer-facing summarizer integration reads ONE room through ONE bearer token (`rex_`+64hex, sha256 at rest — equality lookup, no APP_KEY ciphertext), no session/workspace header. Migration `2026_12_14_000001`; `RoomExportToken` model + `RoomExportTokenService` (issue/revoke + audit); `VerifyRoomExportToken` middleware (alias `export.token`, fail-closed order, archived ws still reads); machine-tier `GET /export/rooms/{room}/messages` (API-041 cursors, no viewer overlay, `room_export.messages_read` audit per sweep); member-tier management API-248..250 (masked list, one-time plaintext, idempotent revoke by room+id); Filament `RoomExportTokenResource` (issue via CreateAction `->using()` + one-time persistent notification, Revoke, Rotate with future-expiry carry-over); errors `REXT_TOKEN_INVALID`/`REXT_TOKEN_EXPIRED`/`REXT_ROOM_MISMATCH`; named limiters `export-read` (sha1(bearer)-keyed) / `export-issue`. API + Filament only — no web/mobile UI (phase 2); openapi.yaml 1.2.0 with `roomExportToken` securityScheme. Deploy: api image + migration. |
 | 1.19.2 | 2026-10-12 | Claude | **Push can be enabled by a second account on the same browser (FR-NOTI-001, DEC-103, TC-NOTI-064..065, TC-CORE-076..080)**: the web device id is now per user instead of per browser profile, `DEVICE_FORBIDDEN` triggers one re-mint-and-retry, API-070 checks ownership before writing and moves a push token off any other device row (fixes a `500` on a re-minted id). Web + API change; mobile unchanged (same shape, flagged in DEC-103). Deploy: api + worker + scheduler + nginx images. |
 | 1.19.1 | 2026-10-10 | Claude | **Avatar click -> profile popup -> Chat 1-1 (FR-PROF-009, FR-ROOM-001 second entry point, DEC-101, DEC-102, TC-CORE-PROFPOP-001..005, TC-WEB-PROFPOP-001..017, TC-ROOM-102..104)**: web-only popup from a sender avatar/name in group rooms (modal dialog, bottom sheet at <=760px, 24px avatar at that width); one DM action reuses the existing normal DM or `POST /rooms`; `rooms.dm_key` unique index becomes `UNIQUE(workspace_id, dm_key)` (migration); shared `AI_BOT_USERNAME`, `RoomRosterMember`, `profile.*` i18n (th/en). `createDm` behaviour for suspended targets is unchanged. |
 | 1.19.2 | 2026-10-11 | Claude | **Profile sheet on mobile (FR-PROF-009 mobile slice, TC-MOB-PROFPOP-001..011, -D01)**: Expo room screen gains a 28px sender avatar and tappable name in non-DM rooms that open a bottom-sheet profile with Chat 1-1 (logic in `src/profile/dm-flow.ts`, same rules as web: reuse cached DM, one POST, dispose wins, workspace guard). Mobile jest config now ignores TS2823 (JSON import attributes in `packages/shared/src/i18n.ts`), which had made 4 suites fail to compile. Not device-tested. |

@@ -1,11 +1,12 @@
 openapi: 3.1.0
 info:
   title: Banana Chat (orgchat) API
-  version: 1.1.2
+  version: 1.2.0
   description: >
     PH1 surface of the self-hosted workspace chat API. All responses follow the
     §7 envelope: success `{data, meta?}`, error `{error:{code,message,details?,request_id}}`.
     Workspace-scoped endpoints require the `X-Workspace-Id` header (workspace slug).
+    1.2.0 adds the Room Export machine tier (FR-REXT / DEC-107, API-247..250).
 servers:
   - url: http://localhost:8000/api/v1
     description: Local dev (D1 hybrid topology)
@@ -33,6 +34,19 @@ components:
         /api/v1 and without query string, timestamp, nonce, and sha256 of the RAW request body bytes
         (sha256 of the empty string when there is no body). Sign the exact bytes put on the wire; never
         re-serialised JSON. Sign server-side only — never from browser JavaScript. Never a user session.
+    roomExportToken:
+      type: http
+      scheme: bearer
+      bearerFormat: 'rex_<64 lowercase hex>'
+      description: >
+        FR-REXT / DEC-107 per-ROOM read-only export credential (`rex_` + 64 hex, sha256 at rest).
+        Issued once per room through API-249 or the admin panel; the plaintext exists only in the
+        issuance response / one-time notification. The token reads exactly the room it was issued
+        for — no session, no X-Workspace-Id, no membership; the middleware establishes the workspace
+        from the token row itself. Send as `Authorization: Bearer <token>`, server-side only —
+        never from browser JavaScript. Verified fail-closed: shape, lookup, revoked, expired;
+        401 REXT_TOKEN_INVALID (unknown/revoked share one code — no oracle) or 401
+        REXT_TOKEN_EXPIRED; wrong room on the path is 403 REXT_ROOM_MISMATCH.
   parameters:
     workspaceSlug:
       name: X-Workspace-Id
@@ -78,6 +92,24 @@ components:
       schema: {type: string, pattern: '^v1=[a-f0-9]{64}$'}
       description: See the pchatHmac security scheme for the canonical string. Compared in constant time.
   schemas:
+    RoomExportTokenRow:
+      type: object
+      description: >
+        FR-REXT masked token row (API-248/249/250, Filament). `token` (the plaintext) appears ONLY
+        in the API-249 issuance response — never in a listing; `token_last4` is the display hint
+        (`****abcd`), not the credential. The plaintext is stored as its sha256 (DEC-107) and no
+        endpoint ever reads it back.
+      required: [id, room_id, name, token_last4, created_at]
+      properties:
+        id: {type: string}
+        room_id: {type: string}
+        name: {type: string, maxLength: 80}
+        token_last4: {type: string, pattern: '^[a-f0-9]{4}$'}
+        created_by: {type: [string, 'null']}
+        expires_at: {type: [string, 'null'], format: date-time}
+        last_used_at: {type: [string, 'null'], format: date-time}
+        revoked_at: {type: [string, 'null'], format: date-time}
+        created_at: {type: string, format: date-time}
     PublicMeeting:
       type: object
       required: [id, code, title, expires_at, ended_at, created_at]
@@ -1096,6 +1128,130 @@ paths:
         - { name: roomId, in: path, required: true, schema: { type: string } }
         - { $ref: '#/components/parameters/workspaceSlug' }
       responses: { '204': {description: 'left'} }
+  /rooms/{roomId}/export-tokens:
+    parameters:
+      - { name: roomId, in: path, required: true, schema: { type: string } }
+      - { $ref: '#/components/parameters/workspaceSlug' }
+    get:
+      summary: API-248 — List the room's export tokens (masked, revoked included)
+      description: >
+        FR-REXT-006. Room admin+ or workspace admin+/owner (RoomPolicy::isRoomAdmin). Masked
+        listing only — the plaintext exists nowhere on this tier; newest first with a ULID
+        tiebreak, capped at 100.
+      responses:
+        '200':
+          description: Token rows (no plaintext key on any of them)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      tokens:
+                        type: array
+                        items: { $ref: '#/components/schemas/RoomExportTokenRow' }
+        '403': {description: ROOM_FORBIDDEN — not a room/ws admin}
+        '404': {description: 'Unknown or soft-deleted room'}
+    post:
+      summary: API-249 — Issue an export token (plaintext shown exactly once)
+      description: >
+        FR-REXT-001/002. The response is the ONE place the plaintext (`rex_` + 64 hex) exists on
+        the wire; lose it and the only recovery is revoke + reissue. `expires_at` must be a future
+        date. Throttled `export-issue` (10/min per user).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: {type: string, minLength: 1, maxLength: 80}
+                expires_at: {type: string, format: date-time}
+      responses:
+        '201':
+          description: Issued — `data.token.token` is the plaintext, this response only
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      token:
+                        allOf:
+                          - $ref: '#/components/schemas/RoomExportTokenRow'
+                          - type: object
+                            properties:
+                              token: {type: string, pattern: '^rex_[a-f0-9]{64}$'}
+        '403': {description: ROOM_FORBIDDEN — not a room/ws admin}
+        '404': {description: 'Unknown or soft-deleted room'}
+        '422': {description: VALIDATION_FAILED}
+        '429': {description: 'export-issue rate limit exceeded'}
+  /rooms/{roomId}/export-tokens/{tokenId}:
+    delete:
+      summary: API-250 — Revoke an export token (idempotent)
+      description: >
+        FR-REXT-006. Resolved BY ROOM + id — a room admin of room A guessing room B's token
+        through A's path gets 404. A retried DELETE is 204 again with no second audit row.
+        Revocation is a row UPDATE: the audit trail and room provenance survive.
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string } }
+        - { name: tokenId, in: path, required: true, schema: { type: string } }
+        - { $ref: '#/components/parameters/workspaceSlug' }
+      responses:
+        '204': {description: Revoked (or already revoked)}
+        '403': {description: ROOM_FORBIDDEN — not a room/ws admin}
+        '404': {description: 'Unknown room, or the token is not this room''s'}
+  /export/rooms/{roomId}/messages:
+    get:
+      summary: API-247 — Machine-tier read-only message export (per-room bearer token)
+      description: >
+        FR-REXT-003/004/005. The token IS the credential and the scope: `VerifyRoomExportToken`
+        establishes the workspace from the token row (no X-Workspace-Id, no session), then the
+        controller binds the path room against the token room. Cursor semantics are API-041's
+        minus `around_seq`. Messages serialize without the viewer overlay (`reactions` /
+        `my_reaction` absent); every 200 writes one `room_export.messages_read` audit row.
+      security:
+        - roomExportToken: []
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string } }
+        - { name: after_seq, in: query, schema: { type: integer, minimum: 0 } }
+        - { name: before_seq, in: query, schema: { type: integer, minimum: 1 } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 50 } }
+      responses:
+        '200':
+          description: Room meta + ascending messages + has_more flags
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      room:
+                        type: object
+                        properties:
+                          id: {type: string}
+                          name: {type: [string, 'null']}
+                          type: {type: string, enum: [group, dm]}
+                          last_seq: {type: integer}
+                      messages:
+                        type: array
+                        items: { $ref: '#/components/schemas/Message' }
+                      has_more_before: {type: boolean}
+                      has_more_after: {type: boolean}
+        '401':
+          description: 'REXT_TOKEN_INVALID (missing/malformed/unknown/revoked) or REXT_TOKEN_EXPIRED (details.expires_at)'
+        '403': {description: REXT_ROOM_MISMATCH — the path room is not the token's room}
+        '404': {description: 'Unknown, soft-deleted or other-workspace room (no cross-workspace oracle)'}
+        '410': {description: 'ROOM_EXPIRED — the room is an expired secret room'}
+        '422': {description: VALIDATION_FAILED}
+        '429': {description: 'export-read rate limit exceeded (120/min per token)'}
   /rooms/{roomId}/messages:
     parameters:
       - { name: roomId, in: path, required: true, schema: { type: string } }

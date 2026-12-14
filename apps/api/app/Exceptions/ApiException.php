@@ -364,4 +364,50 @@ class ApiException extends RuntimeException
     {
         return new self('PCHAT_GUEST_REQUIRED', 'ต้องใส่รหัสผ่านห้องก่อนเข้าร่วม', 401);
     }
+
+    // ---- Room export (FR-REXT, DEC-107, §7.1) ----
+    // Thrown by VerifyRoomExportToken and RoomExportController. Like the
+    // API_* codes above they are ApiExceptions rather than
+    // AuthenticationExceptions: the machine client holds a room token, not a
+    // user session, and bootstrap/app.php would render an
+    // AuthenticationException as AUTH_TOKEN_INVALID — misleading for a
+    // credential that IS the whole contract of the tier.
+
+    /**
+     * Bearer missing or malformed, token unknown, or token revoked, OR the
+     * token's workspace is gone. ONE code for all of them: an unauthenticated
+     * prober must not learn which tokens exist (same reasoning as
+     * API_KEY_INVALID). EXPIRED gets its own code below because the holder
+     * always knows their own expiry — telling them is kind, not a leak.
+     */
+    public static function rextTokenInvalid(): self
+    {
+        return new self('REXT_TOKEN_INVALID', 'export token ไม่ถูกต้องหรือถูกยกเลิกแล้ว', 401);
+    }
+
+    /**
+     * FR-REXT-004 — past expires_at. Distinct from INVALID on purpose: an
+     * integrator whose token silently stopped working needs "expired, reissue"
+     * to be one grep away in the response, and the holder cannot learn
+     * anything they did not already know.
+     */
+    public static function rextTokenExpired(?string $expiresAt = null): self
+    {
+        return new self('REXT_TOKEN_EXPIRED', 'export token หมดอายุแล้ว กรุณาออก token ใหม่', 401, [
+            'expires_at' => $expiresAt,
+        ]);
+    }
+
+    /**
+     * FR-REXT-003 — the path resolves to a real room of the token's workspace,
+     * but not to THE room the token was issued for. 403, not 404: the holder is
+     * an authenticated machine client that may legitimately hold several tokens
+     * (one per room) and wired the wrong one to the wrong path — the error has
+     * to say "wrong pairing", while a room in ANOTHER workspace still 404s
+     * through the workspace-scoped resolution (no cross-workspace oracle).
+     */
+    public static function rextRoomMismatch(): self
+    {
+        return new self('REXT_ROOM_MISMATCH', 'token นี้ถูกออกสำหรับห้องอื่น', 403);
+    }
 }

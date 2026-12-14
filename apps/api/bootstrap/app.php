@@ -8,6 +8,7 @@ use App\Http\Middleware\RequireSetupCompleted;
 use App\Http\Middleware\SecurityHeaders;
 use App\Http\Middleware\SetRequestId;
 use App\Http\Middleware\VerifyPublicChatSignature;
+use App\Http\Middleware\VerifyRoomExportToken;
 use App\Http\Middleware\WorkspaceContextMiddleware;
 use Illuminate\Auth\AuthenticationException;
 use Illuminate\Database\Eloquent\ModelNotFoundException;
@@ -53,6 +54,10 @@ $app = Application::configure(basePath: dirname(__DIR__))
             // AuthenticationException (the renderer below would mislabel it
             // AUTH_TOKEN_INVALID for a client that holds no token).
             'api.hmac' => VerifyPublicChatSignature::class,
+            // FR-REXT — machine export tier. Same not-a-guard contract as
+            // api.hmac: no User behind the credential, never throws
+            // AuthenticationException, every failure is a REXT_* ApiException.
+            'export.token' => VerifyRoomExportToken::class,
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

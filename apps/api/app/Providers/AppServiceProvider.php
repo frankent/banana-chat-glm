@@ -163,6 +163,27 @@ class AppServiceProvider extends ServiceProvider
         RateLimiter::for('pchat-agent-typing', fn (Request $request) => Limit::perMinute(60)
             ->by('pchat-typing:'.($request->user()?->id ?: $request->ip())));
 
+        /*
+        | FR-REXT / DEC-107 — ROOM EXPORT LIMITERS. Named, never numeric.
+        |
+        | export-read is keyed on the TOKEN, not the IP: the sha1 of the
+        | bearer keeps the raw credential out of the cache key (same graft as
+        | pchat-visitor-read's X-PChat-Guest sha1), and per-token is the fair
+        | unit — a summarizer integration polls from ONE server, and a second
+        | integration on the same egress must not eat its budget. 120/min is a
+        | 30 s poll loop with room to page through history. A bearless prober
+        | falls back to IP so it is still bounded.
+        */
+        RateLimiter::for('export-read', fn (Request $request) => Limit::perMinute(120)
+            ->by('export-read:'.($request->bearerToken() !== null
+                ? sha1((string) $request->bearerToken())
+                : 'ip:'.$request->ip())));
+
+        // FR-REXT — issuance/revocation are rare administrative acts; 10/min
+        // per user stops an accident-loop of token sprawl on one room.
+        RateLimiter::for('export-issue', fn (Request $request) => Limit::perMinute(10)
+            ->by('export-issue:'.($request->user()?->id ?: $request->ip())));
+
         // FR-WS-006/FR-AUTH-008 (DEC-081) — invite issuance is per-admin (they're
         // authenticated); preview/join are pre-auth, so IP is the only key we have.
         RateLimiter::for('invite-issue', fn (Request $request) => Limit::perMinute(10)
