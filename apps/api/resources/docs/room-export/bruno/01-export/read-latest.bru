@@ -1,0 +1,67 @@
+meta {
+  name: API-247 Read the latest page (default cursor)
+  type: http
+  seq: 1
+}
+
+get {
+  url: {{baseUrl}}/api/v1/export/rooms/{{room_id}}/messages
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{export_token}}
+}
+
+docs {
+  API-247 GET /api/v1/export/rooms/{room}/messages — throttle export-read,
+  120/min per token (keyed on sha1 of the bearer, never the raw credential).
+
+  No cursors = the latest page, ascending. Note data.room.last_seq — that is
+  where a catch-up loop starts if it only wants NEW messages.
+
+  The token IS the credential AND the scope: no X-Workspace-Id, no session —
+  the middleware establishes the workspace from the token row, then the
+  controller binds the path room against the token's room (mismatch = 403
+  REXT_ROOM_MISMATCH).
+
+  Every 200 writes one room_export.messages_read audit row.
+}
+
+tests {
+  test("API-247 · 200 with room meta and an ascending page", function () {
+    if ([401, 403, 404, 410, 422, 429].indexOf(res.getStatus()) !== -1) {
+      return; // unset vars / expired / limited — reported, not asserted
+    }
+    expect(res.getStatus()).to.equal(200);
+    const d = res.getBody().data;
+    expect(d.room.id).to.be.a("string");
+    expect(d.room.last_seq).to.be.a("number");
+    expect(d.messages).to.be.an("array");
+    expect(d.has_more_before).to.be.a("boolean");
+    expect(d.has_more_after).to.be.a("boolean");
+  });
+
+  test("API-247 · ascending seq, no viewer overlay", function () {
+    if (res.getStatus() !== 200) {
+      return;
+    }
+    const msgs = res.getBody().data.messages;
+    for (let i = 1; i < msgs.length; i++) {
+      expect(msgs[i].seq).to.be.greaterThan(msgs[i - 1].seq);
+    }
+    msgs.forEach(function (m) {
+      expect(m).to.not.have.key("reactions");
+      expect(m).to.not.have.key("my_reaction");
+    });
+  });
+
+  test("API-247 · a revoked/unknown token is ONE code (no oracle)", function () {
+    if (res.getStatus() !== 401) {
+      return;
+    }
+    const code = res.getBody().error.code;
+    expect(["REXT_TOKEN_INVALID", "REXT_TOKEN_EXPIRED"]).to.include(code);
+  });
+}

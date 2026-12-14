@@ -159,6 +159,11 @@ X-PChat-Signature: v1=&lt;hex hmac-sha256&gt;
                 error and rate-limit reference. The full guide's package also ships signing examples in
                 four languages and a runnable Bruno collection alongside it.
             </p>
+            <p style="margin-top:8px;font-size:13.5px;line-height:1.6">
+                Sibling integration: <strong>Room Export</strong> (read-only per-room transcript
+                export for scheduled integrations, <code>rex_</code> bearer tokens) has its own
+                guide — see the <em>Export guide</em> page in this same menu.
+            </p>
             @php($meta = $this->guideMeta())
             @if($meta['exists'])
                 <p style="margin-top:8px;font-size:12px;color:var(--bc-muted)">Guide last updated {{ $meta['updated_at'] }}.</p>

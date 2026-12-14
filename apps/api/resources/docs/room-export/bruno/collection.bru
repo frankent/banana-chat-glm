@@ -1,0 +1,25 @@
+auth {
+  mode: none
+}
+
+headers {
+  Accept: application/json
+}
+
+docs {
+  Banana Chat — Room Export (FR-REXT) · API-247..250.
+
+  No collection-level script: unlike the Public Chat partner tier there is
+  nothing to sign — the machine tier is a plain `Authorization: Bearer rex_…`
+  and the member tier is a plain member bearer + `X-Workspace-Id`.
+
+  Two folders, in the order you would actually meet them:
+
+    01 Export   — the machine tier (API-247): latest page, catch-up poll,
+                  backwards page. Needs only {{room_id}} + {{export_token}}.
+    02 Manage   — the member tier (API-248/249/250): list, issue, revoke.
+                  Needs {{member_token}} + {{workspace_id}} (and {{token_id}}
+                  for revoke — paste it from the issue response or the list).
+
+  Set the variables in the environment file (production or local), then run.
+}

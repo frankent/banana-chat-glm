@@ -87,6 +87,15 @@ E16 ใน `matrix.txt` แสดง `403000` — artifact ของ `curl -w` �
 | `07-revoke-confirm.png` | Confirm modal — คำอธิบาย: อ่านไม่ได้อีกทันที (401 `REXT_TOKEN_INVALID`), audit remains, ห้องไม่ถูกปิด |
 | `08-revoked.png` | แถวเปลี่ยนเป็น **Revoked** (ปุ่ม action หาย) |
 
+**เพิ่มภายหลัง (งานเอกสาร FR-ADM-017 — integration docs + admin guide page):**
+
+| ไฟล์ | เนื้อหา |
+|---|---|
+| `09-export-guide-page.png` · `09b-export-guide-full.png` (full-page 2880×6674) | หน้าใหม่ `/admin/room-export-integration` ("Export guide", System group) — hero FR-REXT, Who reads exports, Before you start, Your first sweep, worked API-247 request/response, cursors table, common errors, downloads (guide + OpenAPI) |
+| `10-public-chat-sibling-link.png` | sibling cross-link ที่เพิ่มในหน้า Public Chat guide ("Room Export … see the *Export guide* page in this same menu") |
+
+รันด้วย `run-guide-shots.mjs` (login root ผ่าน proxy :8001 → waits ข้อความ hero จริงก่อน capture — ไม่ใช่อะไรที่ render ไม่ขึ้น)
+
 ## 6. Verification สุดท้าย (Filament → API)
 
 token ที่ออกผ่าน Filament แล้ว revoke ผ่าน Filament (`token.txt`):
@@ -156,13 +165,14 @@ docs/reviews/2026-12-14/room-export/
 ├── matrix.txt                     ← ผลรัน E01–E21 (ดิบ)
 ├── run-e2e.sh                     ← สคริปต์ API E2E (curl + tinker)
 ├── run-filament-shots.mjs         ← สคริปต์ Filament E2E (playwright headless)
+├── run-guide-shots.mjs            ← สคริปต์ screenshot หน้า Export guide (FR-ADM-017)
 ├── rext-demo-seed.php             ← seed ข้อมูล demo (tinker)
 ├── rext-proxy.py                  ← buffering proxy :8001 → :8000 (§9.4)
 ├── token.txt                      ← plaintext ของ Filament proof token (ตอนนั้น active; ตอนอ่าน report = revoked)
 ├── final-revoked-token-read.json  ← 401 REXT_TOKEN_INVALID (§6)
 ├── final-design-token-read.json   ← 200 + messages (§6)
 ├── responses/                     ← body ดิบของทุก step E01–E21
-└── screenshots/01..08*.png        ← Filament flow (§5)
+└── screenshots/01..10*.png        ← Filament flow + หน้า guide ใหม่ (§5)
 ```
 
 **Cleanup harness:** `docker rm -f banana-api-demo banana-reverb-test banana-redis-test` + `kill $(cat /tmp/opencode/rext-proxy.pid)`

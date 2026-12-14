@@ -1,0 +1,51 @@
+meta {
+  name: API-249 Issue a token (plaintext shown once)
+  type: http
+  seq: 2
+}
+
+post {
+  url: {{baseUrl}}/api/v1/rooms/{{room_id}}/export-tokens
+  body: json
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{member_token}}
+  X-Workspace-Id: {{workspace_id}}
+  Content-Type: application/json
+}
+
+body:json {
+  {
+    "name": "bruno smoke token"
+  }
+}
+
+docs {
+  API-249 POST /api/v1/rooms/{room}/export-tokens — throttle export-issue,
+  10/min per user.
+
+  Body: name (required, 1–80 chars, an internal reference — it shows up in
+  audits and the Filament list) and optional expires_at (must be a FUTURE
+  date, else 422).
+
+  201 with data.token.token = the plaintext `rex_…`. THIS RESPONSE ONLY —
+  copy it into your secret manager and into the 01 Export folder's
+  export_token var. Lost it? The only recovery is API-250 + reissue.
+
+  Writes one room_export.token_issued audit row (actor = you, context =
+  name + room — never the plaintext nor the digest).
+}
+
+tests {
+  test("API-249 · 201 with the plaintext, exactly once", function () {
+    if ([401, 403, 404, 422, 429].indexOf(res.getStatus()) !== -1) {
+      return;
+    }
+    expect(res.getStatus()).to.equal(201);
+    const t = res.getBody().data.token;
+    expect(t.token).to.match(/^rex_[a-f0-9]{64}$/);
+    expect(t.token_last4).to.equal(t.token.slice(-4));
+  });
+}

@@ -1,0 +1,38 @@
+meta {
+  name: API-247 Backwards page (before_seq)
+  type: http
+  seq: 3
+}
+
+get {
+  url: {{baseUrl}}/api/v1/export/rooms/{{room_id}}/messages?before_seq={{before_seq}}&limit=20
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{export_token}}
+}
+
+docs {
+  History backfill: the newest `limit` messages with seq < {{before_seq}} —
+  returned ASCENDING even though you are paging backwards (output ordering is
+  always ascending; reverse it yourself for newest-first display).
+
+  Backfill loop: first call without before_seq (latest page) → prepend →
+  before_seq = messages[0].seq (the OLDEST seq on this page) → repeat while
+  has_more_before is true.
+}
+
+tests {
+  test("API-247 · every message is strictly before the cursor", function () {
+    if ([401, 403, 404, 410, 422, 429].indexOf(res.getStatus()) !== -1) {
+      return;
+    }
+    expect(res.getStatus()).to.equal(200);
+    const cursor = Number(vars.getProperty("before_seq") || 50);
+    res.getBody().data.messages.forEach(function (m) {
+      expect(m.seq).to.be.lessThan(cursor);
+    });
+  });
+}

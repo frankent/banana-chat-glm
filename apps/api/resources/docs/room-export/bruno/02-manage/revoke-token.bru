@@ -1,0 +1,38 @@
+meta {
+  name: API-250 Revoke a token (idempotent)
+  type: http
+  seq: 3
+}
+
+delete {
+  url: {{baseUrl}}/api/v1/rooms/{{room_id}}/export-tokens/{{token_id}}
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{member_token}}
+  X-Workspace-Id: {{workspace_id}}
+}
+
+docs {
+  API-250 DELETE /api/v1/rooms/{room}/export-tokens/{tokenId} — paste the
+  token's ULID into {{token_id}} (from the API-249 response or the API-248
+  list).
+
+  204, IDEMPOTENT: a retried DELETE is 204 again with no second audit row —
+  the service no-ops on an already-revoked row.
+
+  Resolved BY ROOM + id: a room admin of room A guessing room B's ULID through
+  A's path gets 404. Revocation is a row UPDATE — the audit trail and room
+  provenance survive, and the token's past read sweeps stay auditable.
+
+  Effect on the machine tier: the next read with that token is 401
+  REXT_TOKEN_INVALID — the SAME code as an unknown token (no oracle).
+}
+
+tests {
+  test("API-250 · 204 (or already revoked — also 204)", function () {
+    expect(res.getStatus()).to.equal(204);
+  });
+}

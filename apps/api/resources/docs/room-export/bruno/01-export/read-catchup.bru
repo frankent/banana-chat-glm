@@ -1,0 +1,40 @@
+meta {
+  name: API-247 Catch-up poll (after_seq)
+  type: http
+  seq: 2
+}
+
+get {
+  url: {{baseUrl}}/api/v1/export/rooms/{{room_id}}/messages?after_seq={{after_seq}}&limit=100
+  body: none
+  auth: none
+}
+
+headers {
+  Authorization: Bearer {{export_token}}
+}
+
+docs {
+  The summarizer's main loop: everything with seq > {{after_seq}}, ascending,
+  oldest first. Set after_seq to the last seq you processed (0 = everything).
+
+  THE ONE RULE OF THE LOOP: advance to messages[-1].seq after every page, and
+  if has_more_after is true, repeat IMMEDIATELY — the page truncated and more
+  exists between your cursor and now.
+
+  after_seq WINS when after_seq and before_seq are both sent. limit caps at
+  100 (default 50) — a truncated 100-message page in a busy room is normal.
+}
+
+tests {
+  test("API-247 · catch-up returns strictly-after the cursor, ascending", function () {
+    if ([401, 403, 404, 410, 422, 429].indexOf(res.getStatus()) !== -1) {
+      return;
+    }
+    expect(res.getStatus()).to.equal(200);
+    const cursor = Number(vars.getProperty("after_seq") || 0);
+    res.getBody().data.messages.forEach(function (m) {
+      expect(m.seq).to.be.greaterThan(cursor);
+    });
+  });
+}

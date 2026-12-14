@@ -1105,3 +1105,10 @@ straight to the relevant code and tests.
 An OpenAPI description of these endpoints is available on request. Where it and
 this document disagree, **this document matches the running service**; see the
 notes in §5.1 about response envelopes.
+
+**Sibling integration — Room Export.** Read-only transcript export of a room
+for scheduled integrations (summarizers, digests, archives), authenticated by a
+per-room `rex_` bearer token instead of partner HMAC — a different surface, not
+a tier of this one. Its own code-verified guide + Bruno collection live at
+`resources/docs/room-export/` (also served from the admin panel: *Export
+guide*), and its endpoints are API-247..250 in the same `openapi.yaml`.
