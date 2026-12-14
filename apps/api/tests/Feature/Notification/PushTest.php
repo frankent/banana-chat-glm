@@ -610,9 +610,19 @@ test('TC-NOTI-026 browser message alert respects eligibility and sound without a
     Event::fake([NotificationAlert::class]);
     UserNotificationSetting::create(['user_id' => $this->somchai->id, 'sound' => false]);
     $job->handle(app(PushDecisionService::class), app(FcmPushSender::class));
-    Event::assertNotDispatched(NotificationAlert::class);
+    // FR-NOTI-007 (0eb24aa): sound=false stopped suppressing the broadcast —
+    // the preference rides IN the payload and the client plays audio only
+    // when it is set. This block asserted the pre-fix suppression, which is
+    // why it stayed red on main for three months.
+    Event::assertDispatched(NotificationAlert::class, fn ($event) => $event->userId === $this->somchai->id
+        && $event->id === $message->id
+        && $event->sound === false);
     UserNotificationSetting::where('user_id', $this->somchai->id)->update(['sound' => true]);
     RoomNotificationSetting::create(['user_id' => $this->somchai->id, 'room_id' => $this->room->id, 'mode' => 'none']);
+    // Re-arm: the block above now DOES dispatch (sound rides the payload), and
+    // the fake keeps its log — without this the block below would be asserting
+    // against the previous block's event.
+    Event::fake([NotificationAlert::class]);
     $job->handle(app(PushDecisionService::class), app(FcmPushSender::class));
     Event::assertNotDispatched(NotificationAlert::class);
 });
