@@ -5,6 +5,7 @@ import type { LoginResponse } from '@banana-chat/api-client';
 import { endpoints, tokenManager } from '../lib/api';
 import { clearAllCaches } from '../lib/cache';
 import { resetSessionResources } from '../lib/session-resources';
+import { translationCache } from '../lib/translation-cache';
 
 export interface Me extends UserStub {
   locale: string;
@@ -106,6 +107,7 @@ export const useSession = create<SessionState>((set, get) => ({
     sessionEpoch++;
     resetPrivacySettingsRequests();
     clearPrivacySession();
+    translationCache.clearAll(); // FR-TR — never leaves the account's translations behind
     const revoke = endpoints.logout().catch(() => undefined);
     tokenManager.clear();
     set({ status: 'loading', me: null, workspaces: [], currentWorkspace: null });

@@ -2,6 +2,7 @@ import type { PublicMeeting, MeetingLobby, MeetingJoin } from '@banana-chat/shar
 import type { RoomCall, CallJoin } from '@banana-chat/shared';
 import type { KanbanLane, KanbanTicket, LinkPreview, TicketCard, TicketDetail, TicketInput } from '@banana-chat/shared';
 import type { ReactionState, ReactionUsers } from '@banana-chat/shared';
+import type { TranslationResponse } from '@banana-chat/shared';
 import type {
   RoomNote,
   AiConversationSummary,
@@ -214,6 +215,10 @@ export class Endpoints {
   /** API-239 — who reacted with what (≤100 users per emoji). */
   reactionUsers(roomId: string, slug: string, messageId: string) {
     return this.api.request<ReactionUsers>(`/api/v1/rooms/${roomId}/messages/${messageId}/reactions`, {workspaceSlug:slug});
+  }
+  /** API-260 (FR-TR / DEC-110) — translate one message; viewer-private, never broadcast. */
+  translateMessage(roomId: string, slug: string, messageId: string, targetLanguage: string) {
+    return this.api.request<TranslationResponse>(`/api/v1/rooms/${roomId}/messages/${messageId}/translate`, {method:'POST', workspaceSlug:slug, body:{target_language: targetLanguage}});
   }
   typing(roomId: string, slug: string, typing: boolean) { return this.api.request<void>(`/api/v1/rooms/${roomId}/typing`, {method:'POST', workspaceSlug:slug, body:{typing}}); }
 

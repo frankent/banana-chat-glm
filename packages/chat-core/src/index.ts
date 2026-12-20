@@ -31,6 +31,13 @@ export { applyReactionsChanged, compareEmoji, reactToMessage, sortReactions, tog
 export type { ReactionApi } from './reactions.js';
 
 export { TypingState, TypingPublisher } from './typing.js';
+export {
+  TRANSLATION_KEY_PREFIX,
+  TRANSLATION_LANGUAGES,
+  translationKey,
+  createTranslationCache,
+} from './translation-cache.js';
+export type { TranslationCache, TranslationEntry, TranslationRecord, TranslationScope, TranslationStorage } from './translation-cache.js';
 
 export { continuesMessage } from './message-layout.js';
 export { roomListTime, roomPreviewText } from './room-list-presentation.js';

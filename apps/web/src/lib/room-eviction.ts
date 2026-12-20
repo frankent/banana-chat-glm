@@ -1,6 +1,7 @@
 import { forgetChatPosition } from '../hooks/useChatScroll';
 import type { CacheScope } from '@banana-chat/chat-core';
 import { roomCache } from './cache';
+import { translationCache } from './translation-cache';
 import { queryClient } from './query-client';
 import { disposeRoomStore } from './room-stores';
 import { sessionOutbox } from './outbox';
@@ -61,4 +62,7 @@ export async function evictRoom(scope: CacheScope, roomId: string): Promise<void
   queryClient.removeQueries({ predicate: (q) => q.queryKey[0] === 'pins' && q.queryKey[2] === roomId });
   void queryClient.invalidateQueries({ queryKey: ['rooms'] });
   void queryClient.invalidateQueries({ queryKey: ['workspaces'] });
+
+  // 5. FR-TR — the room's translation cache keys leave with the room
+  translationCache.dropRoom({ userId: scope.userId, workspaceId: scope.workspaceId, roomId });
 }

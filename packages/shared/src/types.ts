@@ -214,6 +214,14 @@ export interface UploadTicket {
   expires_at: string;
 }
 
+/** API-260 (FR-TR / DEC-110) — viewer-private translation of one message. */
+export interface TranslationResponse {
+  message_id: string;
+  target_language: string;
+  translated_text: string;
+  source_version: number;
+}
+
 export interface MessagePage {
   messages: Message[];
   has_more_before: boolean;
