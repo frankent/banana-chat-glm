@@ -196,6 +196,44 @@ e2e **32 passed** (drag-drop 16, attachment-tray 14, public-chat-dnd 2), and
 the affected regression suites (paste 17, composer-enter 3, translation 17)
 all green — 66 passed in the combined run, `tsc` clean.
 
+## Round 2 (same day — second independent review)
+
+1. **Watchdog ate stationary drags (TC-WEB-DND-015, 018) — MUST, red→green.**
+   The HTML cadence for a stationary pointer is `dragover` every ~350ms
+   ±200ms, so the 400ms watchdog reset mid-hover, and `onDragOver` did not
+   re-open a reset session: the eventual drop hit a null `dragRoom`, was
+   treated as a room change, and attached nothing. The watchdog is now 1s
+   (above the ~550ms worst-case gap) and `onDragOver` re-arms the session
+   (`dragRoom ??= roomId`, count refresh, watchdog restart, overlay open);
+   the room-change protection is intact — TC-010 still attaches nothing
+   after a room change, because only a dragover INSIDE the new room's
+   surface re-arms there.
+2. **Safari null-`relatedTarget` flicker (TC-WEB-DND-021) — SHOULD,
+   red→green.** WebKit reports `relatedTarget === null` on every
+   intra-surface crossing; the immediate-reset rule hid the overlay for a
+   beat on each one. Null-target resets are now deferred ~50ms and cancelled
+   by the crossing dragenter/dragover; non-null-outside leaves still reset
+   immediately and TC-016/017 keep passing. **Real Safari was NOT TESTED** —
+   the harness is Chromium-only; the behavior is covered by event
+   sequencing in Chromium.
+3. **Public chat chips said raw "error" (TC-WEB-DND-047, 048) — MUST,
+   red→green.** A failed staged file rendered `filename + "error" + ×` with
+   a dead send button on both surfaces. Chips now map `staged.error` keys
+   through `en()`/`tr()` with the filename interpolated, append the
+   remove-or-retry guidance, and map queued/creating/uploading/processing/
+   ready to readable status copy. Tested on BOTH surfaces (staff +
+   visitor).
+4. **Minors, fixed:** NotesPanel now calls `dismissRejections` after a
+   successful save and when files are removed or newly picked; the hook's
+   unmount cleanup clears the watchdog interval (and the deferred-leave
+   timer).
+
+Counts after round 2: chat-core **387 passed**, drag-drop **18 passed**
+(TC-015/018 added), attachment-tray **14 passed**, public-chat-dnd
+**4 passed** (TC-047/048 added), and the regression suites (paste 17,
+composer-enter 3, translation 17) green — 66+ passed across the affected
+suites, `tsc` clean.
+
 ## Staging verification
 
 Frontend-only change → only the SPA image was rebuilt. Rollback images tagged
