@@ -134,6 +134,100 @@ test('TC-AI-038 ContextBuilder drops oldest turns but keeps the newest', functio
         ->and(in_array($big.' q1', $bodies, true))->toBeFalse(); // oldest dropped
 });
 
+test('TC-AI-126 ContextBuilder omits unanswered user turns from history', function () {
+    $user = User::factory()->create();
+    $provider = makeAiProviderRow();
+    $conversation = AiConversation::create(['user_id' => $user->id, 'last_message_at' => now()]);
+
+    $ask = fn (int $seq, string $body) => AiMessage::create([
+        'conversation_id' => $conversation->id, 'user_id' => $user->id, 'seq' => $seq,
+        'role' => 'user', 'content' => $body, 'status' => 'completed',
+    ]);
+    $answer = fn (int $seq, string $status, string $parent, string $content = '') => AiMessage::create([
+        'conversation_id' => $conversation->id, 'user_id' => $user->id, 'seq' => $seq,
+        'role' => 'assistant', 'content' => $content, 'status' => $status,
+        'parent_message_id' => $parent,
+    ]);
+
+    $q1 = $ask(1, 'ถามคำถามแรก');
+    $answer(2, 'failed', $q1->id); // provider died before any token → question hangs unanswered
+    $q2 = $ask(3, 'ถามคำถามสอง');
+    $answer(4, 'completed', $q2->id, 'ตอบคำถามสอง');
+    $ask(5, 'ถามคำถามล่าสุด'); // being answered now; assistant row still pending
+
+    $messages = app(ContextBuilder::class)->build($conversation, $provider, collect());
+    $roles = array_slice(array_column($messages, 'role'), 1);
+    $bodies = array_column($messages, 'content');
+
+    expect($bodies)->not->toContain('ถามคำถามแรก')
+        ->and($bodies)->toContain('ถามคำถามสอง')
+        ->and($bodies)->toContain('ตอบคำถามสอง')
+        ->and($bodies)->toContain('ถามคำถามล่าสุด')
+        ->and($roles)->toBe(['user', 'assistant', 'user']);
+});
+
+test('TC-AI-127 ContextBuilder keeps cancelled-with-content and re-answered turns, drops empty ones', function () {
+    $user = User::factory()->create();
+    $provider = makeAiProviderRow();
+
+    // regenerate: the old answer is superseded, the new one pending — question stays
+    $regen = AiConversation::create(['user_id' => $user->id, 'last_message_at' => now()]);
+    $rq = AiMessage::create([
+        'conversation_id' => $regen->id, 'user_id' => $user->id, 'seq' => 1,
+        'role' => 'user', 'content' => 'ถามเรื่องที่ต้อง regenerate', 'status' => 'completed',
+    ]);
+    AiMessage::create([
+        'conversation_id' => $regen->id, 'user_id' => $user->id, 'seq' => 2,
+        'role' => 'assistant', 'content' => 'คำตอบเดิม', 'status' => 'completed',
+        'parent_message_id' => $rq->id, 'superseded_at' => now(),
+    ]);
+    AiMessage::create([
+        'conversation_id' => $regen->id, 'user_id' => $user->id, 'seq' => 3,
+        'role' => 'assistant', 'content' => null, 'status' => 'pending',
+        'parent_message_id' => $rq->id,
+    ]);
+
+    $messages = app(ContextBuilder::class)->build($regen, $provider, collect());
+    expect(array_column($messages, 'role'))->toBe(['system', 'user'])
+        ->and(array_column($messages, 'content'))->toContain('ถามเรื่องที่ต้อง regenerate');
+
+    // cancel before the first token leaves an empty assistant row; cancel mid-stream leaves words
+    $conv = AiConversation::create(['user_id' => $user->id, 'last_message_at' => now()]);
+    $qa = AiMessage::create([
+        'conversation_id' => $conv->id, 'user_id' => $user->id, 'seq' => 1,
+        'role' => 'user', 'content' => 'ถามแล้วกดหยุดก่อนตอบ', 'status' => 'completed',
+    ]);
+    AiMessage::create([
+        'conversation_id' => $conv->id, 'user_id' => $user->id, 'seq' => 2,
+        'role' => 'assistant', 'content' => '', 'status' => 'cancelled',
+        'parent_message_id' => $qa->id,
+    ]);
+    $qb = AiMessage::create([
+        'conversation_id' => $conv->id, 'user_id' => $user->id, 'seq' => 3,
+        'role' => 'user', 'content' => 'ถามแล้วหยุดกลางคำตอบ', 'status' => 'completed',
+    ]);
+    AiMessage::create([
+        'conversation_id' => $conv->id, 'user_id' => $user->id, 'seq' => 4,
+        'role' => 'assistant', 'content' => 'ตอบครึ่งทาง', 'status' => 'cancelled',
+        'parent_message_id' => $qb->id,
+    ]);
+    AiMessage::create([
+        'conversation_id' => $conv->id, 'user_id' => $user->id, 'seq' => 5,
+        'role' => 'user', 'content' => 'ถามล่าสุด', 'status' => 'completed',
+    ]);
+
+    $messages = app(ContextBuilder::class)->build($conv, $provider, collect());
+    $roles = array_slice(array_column($messages, 'role'), 1);
+    $bodies = array_column($messages, 'content');
+
+    expect($bodies)->not->toContain('ถามแล้วกดหยุดก่อนตอบ')
+        ->and($bodies)->not->toContain('')
+        ->and($bodies)->toContain('ถามแล้วหยุดกลางคำตอบ')
+        ->and($bodies)->toContain('ตอบครึ่งทาง')
+        ->and($bodies)->toContain('ถามล่าสุด')
+        ->and($roles)->toBe(['user', 'assistant', 'user']);
+});
+
 test('TC-AI-039 ContextBuilder injects summary + memories into the system block', function () {
     $user = User::factory()->create();
     $provider = makeAiProviderRow();
