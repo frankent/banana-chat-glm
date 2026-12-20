@@ -27,6 +27,8 @@ import { addMembersText } from '../lib/add-members-text';
 import { renameText } from '../lib/rename-text';
 import { avatarText, roomAvatarText } from '../lib/avatar-text';
 import { Composer } from './Composer';
+import { DropOverlay } from './DropOverlay';
+import { useChatFileDrop } from '../hooks/useChatFileDrop';
 import { useRoomTools } from '../hooks/useRoomTools';
 import { NotesPanel } from './NotesPanel';
 import { RoomMediaPanel } from './RoomMediaPanel';
@@ -48,6 +50,14 @@ export function ChatView() {
   const state = useMessageStore(roomId);
   const bottomRef = useRef<HTMLDivElement>(null);
   const jumpedRef = useRef<string | undefined>(undefined);
+  // FR-WEB-DND — the drop surface is the whole conversation pane; files land in the composer.
+  const surfaceRef = useRef<HTMLDivElement>(null);
+  const dropSinkRef = useRef<((files: File[], folders: string[]) => void) | null>(null);
+  const drop = useChatFileDrop({
+    roomId: roomId ?? '',
+    surfaceRef,
+    onFiles: (payload) => dropSinkRef.current?.(payload.files, payload.folders),
+  });
   const [forward, setForward] = useState<{ message: Message; trigger: HTMLButtonElement | null; slug: string } | null>(null);
   const [forwardStatus, setForwardStatus] = useState('');
   const [profile, setProfile] = useState<{ sender: UserStub; trigger: HTMLButtonElement; rect: DOMRect; slug: string } | null>(null);
@@ -382,7 +392,8 @@ export function ChatView() {
 
   return (
     <div className="bc-chat flex h-full min-h-0">
-      <div className="bc-conversation-pane flex h-full min-h-0 min-w-0 flex-1 flex-col">
+      <div className="bc-conversation-pane flex h-full min-h-0 min-w-0 flex-1 flex-col" ref={surfaceRef} {...drop.handlers} data-dropping={drop.active || undefined}>
+      {drop.active && <DropOverlay roomName={title} count={drop.count} />}
       <header className="bc-chat-header">
         <button className="bc-chat-back bc-chat-control" aria-label={text('chat.back')} onClick={() => navigate('/')}><Icon name="back" /></button>
         <div className="bc-chat-identity">
@@ -548,7 +559,7 @@ export function ChatView() {
       </div>
 
       <div className="bc-typing" role="status" data-testid="typing-indicator">{typingNames.length > 0 && <><span className="bc-typing-dots">•••</span> {typingNames.join(', ')} {typingNames.length > 1 ? 'are' : 'is'} typing…</>}</div>
-      <Composer onQueued={latest} reply={reply} onReplyClear={() => setReply(null)} key={`${me.id}:${roomId}`} roomId={roomId} workspaceId={room?.room.workspace_id ?? currentWorkspace?.workspace.id ?? ''} slug={slug} senderId={me.id} members={[...(membersQuery.data ?? []), ...(room?.room.type === 'group' ? [{id:'ai-bot', username:'ai', display_name:'AI Assistant', avatar_attachment_id:null}] : [])]} />
+      <Composer onQueued={latest} reply={reply} onReplyClear={() => setReply(null)} key={`${me.id}:${roomId}`} roomId={roomId} workspaceId={room?.room.workspace_id ?? currentWorkspace?.workspace.id ?? ''} slug={slug} senderId={me.id} dropSinkRef={dropSinkRef} members={[...(membersQuery.data ?? []), ...(room?.room.type === 'group' ? [{id:'ai-bot', username:'ai', display_name:'AI Assistant', avatar_attachment_id:null}] : [])]} />
       </div>
       {notesOpen && <NotesPanel key={roomId} roomId={roomId} slug={slug} me={me.id} canModerate={canModerate} onClose={() => setNotesOpen(false)} />}
       {mediaOpen && <RoomMediaPanel roomId={roomId} slug={slug} onClose={() => setMediaOpen(false)} />}

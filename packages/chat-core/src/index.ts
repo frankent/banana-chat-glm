@@ -31,6 +31,8 @@ export { applyReactionsChanged, compareEmoji, reactToMessage, sortReactions, tog
 export type { ReactionApi } from './reactions.js';
 
 export { TypingState, TypingPublisher } from './typing.js';
+export { createUploadQueue, stagedFileKey, findDuplicateIndices, formatBytes } from './upload-queue.js';
+export type { UploadQueue, QueueTask } from './upload-queue.js';
 export {
   TRANSLATION_KEY_PREFIX,
   TRANSLATION_LANGUAGES,

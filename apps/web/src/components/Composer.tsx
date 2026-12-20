@@ -10,16 +10,19 @@ function readEnterSends(): boolean {
     return true;
   }
 }
-import type { ClipboardEvent, KeyboardEvent } from 'react';
+import type { ClipboardEvent, KeyboardEvent, MutableRefObject } from 'react';
 import { TypingPublisher, pastedImageName, selectPastedImages } from '@banana-chat/chat-core';
 import { endpoints } from '../lib/api';
 import type { Message } from '@banana-chat/shared';
 import { DEFAULT_SETTINGS } from '@banana-chat/shared';
 import type { UserStub } from '@banana-chat/shared';
 import { Avatar, Icon } from './Visual';
+import { MediaViewer } from './MediaViewer';
 import { sessionOutbox } from '../lib/outbox';
 import { useChatText } from '../lib/use-chat-text';
-import { useUploader } from '../hooks/useUploader';
+import { useUploader, optimisticAttachment, type StagedRejection, type StagedUpload } from '../hooks/useUploader';
+import { formatDuration } from '../lib/video-poster';
+import { formatBytes } from '@banana-chat/chat-core';
 
 interface ComposerProps {
   roomId: string;
@@ -31,19 +34,40 @@ interface ComposerProps {
   reply?: Message | null;
   onReplyClear?: () => void;
   onQueued?: () => void;
+  /** FR-WEB-DND — the chat surface hands dropped files to the composer's addFiles. */
+  dropSinkRef?: MutableRefObject<((files: File[], folders: string[]) => void) | null>;
 }
 
-const STATUS_LABEL: Record<string, string> = {
-  creating: 'เตรียมอัปโหลด…',
-  uploading: 'กำลังอัปโหลด…',
-  processing: 'กำลังประมวลผล…',
+/** FR-WEB-DND — document card tint by extension family. */
+const DOC_GROUPS: Array<{ group: string; extensions: string[] }> = [
+  { group: 'pdf', extensions: ['pdf'] },
+  { group: 'word', extensions: ['doc', 'docx', 'odt', 'rtf'] },
+  { group: 'excel', extensions: ['xls', 'xlsx', 'ods', 'csv'] },
+  { group: 'ppt', extensions: ['ppt', 'pptx', 'odp'] },
+  { group: 'archive', extensions: ['zip', 'rar', '7z', 'tar', 'gz'] },
+  { group: 'audio', extensions: ['mp3', 'm4a', 'wav', 'ogg', 'flac'] },
+  { group: 'text', extensions: ['txt', 'md', 'log', 'json', 'xml'] },
+];
+
+function docGroup(filename: string): string {
+  const extension = filename.split('.').pop()?.toLowerCase() ?? '';
+  return DOC_GROUPS.find((entry) => entry.extensions.includes(extension))?.group ?? 'other';
+}
+
+const STATUS_KEY: Record<StagedUpload['status'], string> = {
+  queued: 'chat.attach.status.queued',
+  creating: 'chat.attach.status.creating',
+  uploading: 'chat.attach.status.uploading',
+  processing: 'chat.attach.status.processing',
+  ready: 'chat.attach.status.ready',
+  error: 'chat.attach.uploadFailed',
 };
 
 /** @token immediately before the caret (username charset per FR-MSG-008) */
 const MENTION_AT_CARET = /(?:^|\s)@([a-zA-Z0-9_.]*)$/;
 
 /** TASK-WEB-006 — Enter sends, Shift+Enter newlines, optimistic insert, one draft per room. */
-export function Composer({ roomId, workspaceId, slug, senderId, members = [], reply, onReplyClear, onQueued }: ComposerProps) {
+export function Composer({ roomId, workspaceId, slug, senderId, members = [], reply, onReplyClear, onQueued, dropSinkRef }: ComposerProps) {
   const { text } = useChatText();
   const typing = useMemo(() => new TypingPublisher(value => {void endpoints.typing(roomId, slug, value).catch(() => undefined);}), [roomId, slug]);
   useEffect(() => () => typing.stop(), [typing]);
@@ -58,7 +82,22 @@ export function Composer({ roomId, workspaceId, slug, senderId, members = [], re
   const fileInputRef = useRef<HTMLInputElement>(null);
   const draftKey = `orgchat.draft.${senderId}.${workspaceId}.${roomId}`;
   const maxLength = DEFAULT_SETTINGS['message.max_length'];
-  const { staged, addFiles, remove, clear } = useUploader(slug);
+  const { staged, rejections, addFiles, remove, retry, clear, discard, dismissRejections } = useUploader(slug);
+
+  // FR-WEB-DND — the chat surface's drag engine hands files to this composer.
+  // A drop during an in-flight submit belongs to the NEXT message, so send()
+  // clears only the ids it actually sent (see below).
+  useEffect(() => {
+    if (dropSinkRef === undefined) return;
+    dropSinkRef.current = (files, folders) => addFiles(files, folders);
+    return () => { dropSinkRef.current = null; };
+  }, [dropSinkRef, addFiles]);
+
+  // Unmount (room switch, logout): cancel in-flight work and revoke blob
+  // URLs. Only never-sent entries are staged here, so revocation is safe.
+  useEffect(() => () => discard(), [discard]);
+
+  const [previewing, setPreviewing] = useState<StagedUpload | null>(null);
 
   // FR-MEDIA-001 / DEC-099 — paste images from the clipboard. React's onPaste on the composer root
   // hears pastes that bubble up from the textarea and nothing else: no document listener, no
@@ -113,6 +152,7 @@ export function Composer({ roomId, workspaceId, slug, senderId, members = [], re
       local_path: '', attachment_id: s.attachmentId!, kind: s.kind,
       mime_type: 'application/octet-stream', original_name: s.filename, size_bytes: s.size,
     }));
+    const sentIds = staged.filter(s => s.status === 'ready' || s.status === 'processing').map(s => s.localId);
     submitting.current = true;
     setSendError(null);
     try {
@@ -123,7 +163,8 @@ export function Composer({ roomId, workspaceId, slug, senderId, members = [], re
       typing.stop(); onReplyClear?.();
       setBody('');
       window.sessionStorage.removeItem(draftKey);
-      clear();
+      // Clear only what was sent: a drop that lands mid-submit belongs to the next message.
+      clear(sentIds);
     } catch (error) {
       setSendError(error instanceof Error ? error.message : 'Unable to queue message');
     } finally {
@@ -232,36 +273,91 @@ export function Composer({ roomId, workspaceId, slug, senderId, members = [], re
       {sendError && <p role="alert" className="text-sm text-red-600">{sendError}</p>}
       {waitHint && staged.some((s) => s.status !== 'ready' && s.status !== 'processing') && <p className="bc-attach-wait-hint" role="status" data-testid="attach-wait-hint">{text('chat.dnd.waitUpload')}</p>}
       {staged.length > 0 && (
-        <div className="mb-2 flex flex-wrap gap-2" data-testid="composer-attachments">
-          {staged.map((s) => (
-            <div
-              key={s.localId}
-              data-testid="composer-attachment"
-              data-status={s.status}
-              className="relative flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-xs"
-            >
-              {s.previewUrl !== null ? (
-                <img src={s.previewUrl} alt={s.filename} className="h-10 w-10 rounded object-cover" />
-              ) : (
-                <span className="text-lg">{s.kind === 'video' ? '🎬' : '📎'}</span>
-              )}
-              <span className="max-w-40 truncate" title={s.filename}>
-                {s.filename}
-                <span className="block text-[10px] text-slate-400">
-                  {s.status === 'error' ? s.error : s.status === 'ready' ? 'พร้อมส่ง' : STATUS_LABEL[s.status]}
-                </span>
-              </span>
-              <button
-                onClick={() => remove(s.localId)}
-                aria-label={`remove ${s.filename}`}
-                className="ml-1 rounded-full px-1 text-slate-400 hover:bg-slate-200 hover:text-slate-600"
+        <div className="bc-attach-tray" data-testid="composer-attachments" role="region" aria-label={text('chat.attach.tray')}>
+          <div className="bc-attach-tray-head">
+            <span className="bc-attach-tray-count" data-testid="attach-tray-count">
+              {staged.length} · {formatBytes(staged.reduce((sum, s) => sum + s.size, 0))}
+            </span>
+            <span className="bc-attach-tray-space" />
+            <button type="button" className="bc-attach-tray-add" data-testid="attach-add-more" aria-label={text('chat.attach.addMore')} title={text('chat.attach.addMore')} onClick={(event) => { suspendPrivacyLock(60_000, event); fileInputRef.current?.click(); }}>+</button>
+            <button type="button" className="bc-attach-tray-clear" data-testid="attach-remove-all" onClick={() => { for (const entry of staged) remove(entry.localId); }}>{text('chat.attach.removeAll')}</button>
+          </div>
+          <div className="bc-attach-tray-row" data-testid="attach-tray-row">
+            {staged.map((s) => (
+              <article
+                key={s.localId}
+                data-testid="composer-attachment"
+                data-status={s.status}
+                data-kind={s.kind}
+                data-doc={s.kind === 'file' ? docGroup(s.filename) : undefined}
+                data-duplicate={s.duplicate || undefined}
+                className="bc-attach-card"
               >
-                ×
-              </button>
-            </div>
-          ))}
+                <div className="bc-attach-thumb">
+                  {s.previewUrl !== null ? (
+                    s.kind === 'image'
+                      ? <button type="button" className="bc-attach-thumb-btn" aria-label={text('chat.attach.preview').replace('{name}', s.filename)} onClick={() => setPreviewing(s)}><img src={s.previewUrl} alt={s.filename} /></button>
+                      : <span className="bc-attach-thumb-static"><img src={s.previewUrl} alt={s.filename} /><span className="bc-attach-play" aria-hidden="true">▶</span></span>
+                  ) : (
+                    <span className="bc-attach-thumb-static">
+                      <span className="bc-attach-kind-icon" aria-hidden="true">{s.kind === 'video' ? '🎬' : s.kind === 'image' ? '🖼' : '📄'}</span>
+                      {s.kind === 'video' && <span className="bc-attach-play" aria-hidden="true">▶</span>}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    className="bc-attach-remove"
+                    data-testid="attach-remove"
+                    aria-label={text('chat.attach.remove').replace('{name}', s.filename)}
+                    onClick={() => remove(s.localId)}
+                  >×</button>
+                </div>
+                <div className="bc-attach-meta">
+                  <span className="truncate" title={s.filename}>{s.filename}</span>
+                  <span className="bc-attach-size">
+                    {formatBytes(s.size)}
+                    {s.durationMs !== null && <span> · {formatDuration(s.durationMs / 1000)}</span>}
+                  </span>
+                  {(s.status === 'uploading' || s.status === 'queued' || s.status === 'creating' || s.status === 'processing') && (
+                    <div
+                      className={`bc-attach-progress${s.status === 'uploading' && s.progress !== null ? '' : ' is-indeterminate'}`}
+                      role="progressbar"
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                      aria-valuenow={s.status === 'uploading' && s.progress !== null ? Math.round(s.progress * 100) : undefined}
+                      data-testid="attach-progress"
+                    >
+                      <div className="bc-attach-progress-fill" style={s.status === 'uploading' && s.progress !== null ? { width: `${Math.round(s.progress * 100)}%` } : undefined} />
+                    </div>
+                  )}
+                  <span className="bc-attach-status" data-testid="attach-status">
+                    {s.status === 'error' ? text(s.error ?? 'chat.attach.uploadFailed') : text(STATUS_KEY[s.status])}
+                  </span>
+                  {s.duplicate && <span className="bc-attach-duplicate" role="status">{text('chat.attach.duplicate')}</span>}
+                  {s.status === 'error' && !s.permanent && (
+                    <button type="button" className="bc-attach-retry" data-testid="attach-retry" aria-label={text('chat.attach.retry').replace('{name}', s.filename)} onClick={() => retry(s.localId)}>{text('chat.retry')}</button>
+                  )}
+                </div>
+              </article>
+            ))}
+          </div>
+          <p className="bc-visually-hidden" aria-live="polite" data-testid="attach-live">
+            {`${staged.length} · ${staged.filter((s) => s.status === 'ready').length} ${text('chat.attach.status.ready')}`}
+          </p>
         </div>
       )}
+      {rejections.length > 0 && (
+        <div className="bc-attach-rejects" data-testid="attach-reject-summary">
+          <span role="alert">{text('chat.attach.rejectTitle').replace('{count}', String(rejections.length))}</span>
+          <ul>
+            {rejections.map((rejection: StagedRejection, index) => (
+              <li key={`${rejection.name}:${index}`}>{text(rejection.reason === 'folder' ? 'chat.attach.rejectFolder' : 'chat.attach.rejectType').replace('{name}', rejection.name)}</li>
+            ))}
+          </ul>
+          <button type="button" aria-label={text('chat.attach.rejectDismiss')} data-testid="attach-reject-dismiss" onClick={dismissRejections}>×</button>
+        </div>
+      )}
+      {previewing !== null && <MediaViewer attachment={optimisticAttachment(previewing)} onClose={() => setPreviewing(null)} />}
       <div className="bc-compose-box flex items-end gap-2">
         <input
           ref={fileInputRef}
@@ -275,7 +371,8 @@ export function Composer({ roomId, workspaceId, slug, senderId, members = [], re
         />
         <button
           onClick={(event) => { suspendPrivacyLock(60_000, event); fileInputRef.current?.click(); }}
-          aria-label="attach files"
+          aria-label={text('chat.attach.hint')}
+          title={text('chat.attach.hint')}
           data-testid="attach-button"
           className="rounded-xl border border-slate-300 px-3 py-2 text-sm text-slate-600 hover:bg-slate-100"
         >

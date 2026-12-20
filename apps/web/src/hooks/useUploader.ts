@@ -1,7 +1,12 @@
 import { useCallback, useRef, useState } from 'react';
 import type { Attachment, AttachmentKind, AttachmentStatus, UploadTicket } from '@banana-chat/shared';
-import { uploadTicket } from '@banana-chat/chat-core';
+import { uploadTicket, createUploadQueue, findDuplicateIndices, type QueueTask } from '@banana-chat/chat-core';
+import { ApiError } from '@banana-chat/api-client';
 import { endpoints } from '../lib/api';
+import { videoPreview } from '../lib/video-poster';
+
+/** FR-WEB-DND — attachment uploads run 3 at a time; the rest queue in selection order. */
+export const UPLOAD_CONCURRENCY = 3;
 
 /**
  * FR-PCHAT-011/020 — where the ticket/complete/poll calls go.
@@ -34,9 +39,25 @@ export interface StagedUpload {
   kind: AttachmentKind;
   size: number;
   previewUrl: string | null;
-  status: 'creating' | 'uploading' | 'processing' | 'ready' | 'error';
+  status: 'queued' | 'creating' | 'uploading' | 'processing' | 'ready' | 'error';
   attachmentId: string | null;
+  /** i18n key (chat.attach.*) — the card maps it through the catalog, never raw backend text. */
   error: string | null;
+  /** FR-WEB-DND — real uploaded-byte fraction while `uploading`, null otherwise. */
+  progress: number | null;
+  /** Best-effort video metadata duration (ms), patched in when the poster resolves. */
+  durationMs: number | null;
+  /** Same name+size+lastModified+type as another staged file; staged anyway, warned. */
+  duplicate: boolean;
+  /** The server refused this file itself (blocked type, too large) — retry cannot help. */
+  permanent: boolean;
+  /** Kept so retry can start the upload again without the user re-picking. */
+  file: File | null;
+}
+
+export interface StagedRejection {
+  name: string;
+  reason: 'type' | 'folder';
 }
 
 /**
@@ -98,64 +119,54 @@ function kindFor(file: File): Exclude<AttachmentKind, 'avatar'> {
  */
 export function useUploader(slug: string, driver?: UploadDriver) {
   const [staged, setStaged] = useState<StagedUpload[]>([]);
+  const [rejections, setRejections] = useState<StagedRejection[]>([]);
   const stagedRef = useRef(staged);
   stagedRef.current = staged;
   // held in a ref so an inline driver object does not re-create uploadOne on
   // every render (and so an in-flight upload keeps the driver it started with)
   const driverRef = useRef<UploadDriver | undefined>(driver);
   driverRef.current = driver;
+  const controllers = useRef(new Map<string, AbortController>());
+  const lastProgressAt = useRef(new Map<string, number>());
 
   const patch = useCallback((localId: string, changes: Partial<StagedUpload>) => {
     setStaged((current) => current.map((s) => (s.localId === localId ? { ...s, ...changes } : s)));
   }, []);
 
-  const remove = useCallback((localId: string) => {
-    setStaged((current) => current.filter((s) => s.localId !== localId));
+  const revoke = useCallback((localId: string) => {
+    const entry = stagedRef.current.find((s) => s.localId === localId);
+    if (entry?.previewUrl !== null && entry?.previewUrl !== undefined) URL.revokeObjectURL(entry.previewUrl);
   }, []);
 
-  const clear = useCallback(() => {
-    // NB: preview URLs are NOT revoked here — the optimistic message still
-    // renders them until the server row confirms; they die with the document
-    setStaged([]);
-  }, []);
+  // FR-WEB-DND — cancel: abort the XHR, drop queued work, revoke the blob URL
+  // and remove the card. Late responses hit patch() on a missing id and
+  // no-op, so nothing resurrects the card.
+  const remove = useCallback((localId: string) => {
+    controllers.current.get(localId)?.abort();
+    controllers.current.delete(localId);
+    queueRef.current?.cancelQueued(localId);
+    revoke(localId);
+    setStaged((current) => current.filter((s) => s.localId !== localId));
+  }, [revoke]);
 
   const uploadOne = useCallback(
-    async (file: File) => {
-      const localId = crypto.randomUUID();
-      const extension = extensionOf(file.name);
-      // DEC-072 — a driver is injected by, and only by, the two Public Chat
-      // surfaces (PublicChatVisitorPage / PublicChatRoomPage): they are the
-      // pages that cannot use `endpoints.*`. That makes driver-presence the
-      // signal for "this upload lands in a public chat ticket", which is the
-      // surface where the markup family is refused. Getting this wrong only
-      // changes whether the rejection message appears here or comes back as a
-      // 422 — the server decides either way.
-      const blocked = driverRef.current === undefined
-        ? BLOCKED
-        : [...BLOCKED, ...PUBLIC_CHAT_BLOCKED];
+    async (task: UploadTask) => {
+      const localId = task.id;
+      const file = task.file;
+      if (file === null) return;
+      const controller = new AbortController();
+      controllers.current.set(localId, controller);
+      const signal = controller.signal;
 
-      if (extension !== '' && blocked.includes(extension)) {
-        setStaged((current) => [
-          ...current,
-          { localId, filename: file.name, kind: 'file', size: file.size, previewUrl: null, status: 'error', attachmentId: null, error: 'ประเภทไฟล์นี้ถูกห้าม' },
-        ]);
-        return;
-      }
+      const gone = () => !stagedRef.current.some((s) => s.localId === localId);
+      const abortNext = () => new Promise<void>((resolve) => {
+        const timer = setTimeout(resolve, 1500);
+        signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+        if (signal.aborted) { clearTimeout(timer); resolve(); }
+      });
 
-      const kind = kindFor(file);
-      setStaged((current) => [
-        ...current,
-        {
-          localId,
-          filename: file.name,
-          kind,
-          size: file.size,
-          previewUrl: kind === 'image' ? URL.createObjectURL(file) : null,
-          status: 'creating',
-          attachmentId: null,
-          error: null,
-        },
-      ]);
+      // 'avatar' is absent by construction — tray entries come from kindFor(file)
+      const kind = (stagedRef.current.find((s) => s.localId === localId)?.kind ?? kindFor(file)) as Exclude<AttachmentKind, 'avatar'>;
 
       const transport: UploadDriver = driverRef.current ?? {
         create: (input) => endpoints.createUpload(slug, input),
@@ -164,29 +175,43 @@ export function useUploader(slug: string, driver?: UploadDriver) {
       };
 
       try {
+        patch(localId, { status: 'creating' });
         const ticket = await transport.create({
           kind,
           filename: file.name,
           mime_type: file.type === '' ? 'application/octet-stream' : file.type,
           size_bytes: file.size,
         });
-
+        if (gone()) return;
         patch(localId, { status: 'uploading', attachmentId: ticket.attachment_id });
 
-        const parts = await uploadTicket(ticket, file.size, async (url, headers, start, end) => {
-          const response = await fetch(url, { method: 'PUT', headers, body: file.slice(start, end) });
-          if (!response.ok) throw new Error(`upload failed (${response.status})`);
-          return response.headers.get('ETag');
-        });
+        // FR-WEB-DND — real byte progress (XHR upload.onprogress); fetch cannot
+        // report upload progress. Patches are throttled to ~120ms per card.
+        const parts = await uploadTicket(ticket, file.size, async (url, headers, start, end) => putWithProgress(
+          url,
+          headers,
+          file.slice(start, end),
+          (loaded) => {
+            const fraction = Math.min(1, (start + loaded) / Math.max(1, file.size));
+            const now = Date.now();
+            const last = lastProgressAt.current.get(localId) ?? 0;
+            if (now - last >= 120 || fraction >= 1) {
+              lastProgressAt.current.set(localId, now);
+              patch(localId, { progress: fraction });
+            }
+          },
+          signal,
+        ));
+        if (gone()) return;
         const { attachment } = await transport.complete(ticket.attachment_id, parts);
 
         if (attachment.status === 'ready') {
-          patch(localId, { status: 'ready' });
+          patch(localId, { status: 'ready', progress: null });
           return;
         }
 
         // processing — poll until the worker flips it
-        patch(localId, { status: 'processing' });
+        patch(localId, { status: 'processing', progress: null });
         const poll = transport.poll;
         if (poll === undefined) {
           // No read-back endpoint on this tier (the visitor has no session, so
@@ -195,40 +220,143 @@ export function useUploader(slug: string, driver?: UploadDriver) {
           return;
         }
         for (let i = 0; i < 10; i++) {
-          await new Promise((r) => setTimeout(r, 1500));
-          const current = stagedRef.current.find((s) => s.localId === localId);
-          if (current === undefined) return; // user removed the chip
+          await abortNext();
+          if (gone() || signal.aborted) return;
           const { attachment: fresh } = await poll(ticket.attachment_id);
           if (fresh.status === 'ready') {
             patch(localId, { status: 'ready' });
             return;
           }
           if (fresh.status === 'failed') {
-            patch(localId, { status: 'error', error: 'ประมวลผลไฟล์ไม่สำเร็จ' });
+            patch(localId, { status: 'error', error: 'chat.attach.processFailed' });
             return;
           }
         }
         // still processing after ~15s — ready-enough to send (spinner keeps showing)
         patch(localId, { status: 'processing' });
       } catch (err) {
-        patch(localId, { status: 'error', error: err instanceof Error ? err.message : 'อัปโหลดไม่สำเร็จ' });
+        if (gone()) return;
+        // FR-WEB-DND — friendly message, never backend internals. A server
+        // rejection of the file itself cannot be fixed by retrying.
+        const map: Array<{ code: string; error: string; permanent: boolean }> = [
+          { code: 'MEDIA_TYPE_BLOCKED', error: 'chat.attach.rejectType', permanent: true },
+          { code: 'MEDIA_TOO_LARGE', error: 'chat.attach.rejectTooLarge', permanent: true },
+        ];
+        const mapped = err instanceof ApiError ? map.find((entry) => entry.code === err.code) : undefined;
+        patch(localId, {
+          status: 'error',
+          progress: null,
+          error: mapped?.error ?? 'chat.attach.uploadFailed',
+          permanent: mapped?.permanent ?? false,
+        });
+      } finally {
+        controllers.current.delete(localId);
       }
     },
     [slug, patch],
   );
 
+  const uploadOneRef = useRef(uploadOne);
+  uploadOneRef.current = uploadOne;
+  const queueRef = useRef<ReturnType<typeof createUploadQueue<UploadTask>> | null>(null);
+  if (queueRef.current === null) {
+    queueRef.current = createUploadQueue<UploadTask>({ concurrency: UPLOAD_CONCURRENCY, run: (task) => uploadOneRef.current(task) });
+  }
+
   const addFiles = useCallback(
-    (files: FileList | File[]) => {
-      for (const file of Array.from(files)) {
-        void uploadOne(file);
+    (files: FileList | File[], folders: string[] = []) => {
+      const incoming = Array.from(files);
+      // client-known rejects only: blocked extensions and folders. Size/type
+      // limits the client cannot know come back as API 422s on the card.
+      // DEC-072 — the public-chat driver widens the refusal to the markup family.
+      const blockedList = driverRef.current === undefined ? BLOCKED : [...BLOCKED, ...PUBLIC_CHAT_BLOCKED];
+      const blocked: StagedRejection[] = [];
+      const acceptable: File[] = [];
+      for (const file of incoming) {
+        const extension = extensionOf(file.name);
+        if (extension !== '' && blockedList.includes(extension)) blocked.push({ name: file.name, reason: 'type' });
+        else acceptable.push(file);
       }
+      for (const name of folders) blocked.push({ name, reason: 'folder' });
+
+      const existing = stagedRef.current;
+      const duplicates = findDuplicateIndices(acceptable, existing.map((s) => s.file ?? { name: s.filename, size: s.size, lastModified: 0, type: '' }));
+      if (acceptable.length === 0 && blocked.length === 0) return;
+
+      const entries: StagedUpload[] = acceptable.map((file, index) => ({
+        localId: crypto.randomUUID(),
+        filename: file.name,
+        kind: kindFor(file),
+        size: file.size,
+        previewUrl: kindFor(file) === 'image' ? URL.createObjectURL(file) : null,
+        status: 'queued',
+        attachmentId: null,
+        error: null,
+        progress: null,
+        durationMs: null,
+        duplicate: duplicates.includes(index),
+        permanent: false,
+        file,
+      }));
+      setStaged((current) => [...current, ...entries]);
+      if (blocked.length > 0) setRejections([...blocked]); // one summary per drop, newest wins
+      queueRef.current?.push(...entries.map((entry) => ({ id: entry.localId, file: entry.file })));
+      // FR-WEB-DND — video cards get poster + duration from metadata; a
+      // preview failure leaves the icon card and never fails the upload.
+      for (const entry of entries.filter((candidate) => candidate.kind === 'video')) {
+        const localId = entry.localId;
+        const file = entry.file;
+        if (file === null) continue;
+        void videoPreview(file).then((preview) => {
+          patch(localId, {
+            previewUrl: preview.poster,
+            durationMs: preview.durationSeconds === null ? null : Math.round(preview.durationSeconds * 1000),
+          });
+        });
+      }
+      // newest item scrolls into view (the row is the scroll container)
+      requestAnimationFrame(() => {
+        document.querySelector('[data-testid="attach-tray-row"]')?.lastElementChild?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      });
     },
-    [uploadOne],
+    [patch],
   );
 
-  return { staged, addFiles, remove, clear };
+  /** FR-WEB-DND — retry a failed upload. Hidden for permanent server rejections. */
+  const retry = useCallback((localId: string) => {
+    const entry = stagedRef.current.find((s) => s.localId === localId);
+    if (entry === undefined || entry.status !== 'error' || entry.permanent || entry.file === null) return;
+    patch(localId, { status: 'queued', error: null, progress: null });
+    queueRef.current?.pushFront({ id: localId, file: entry.file });
+  }, [patch]);
+
+  const clear = useCallback((ids?: string[]) => {
+    // NB: preview URLs are NOT revoked here — the optimistic message still
+    // renders them until the server row confirms; they die with the document.
+    // With ids only the sent entries leave; files dropped mid-submit survive.
+    setStaged((current) => (ids === undefined ? [] : current.filter((s) => !ids.includes(s.localId))));
+  }, []);
+
+  /** Unmount / logout: cancel everything, revoke every URL, drop rejections. */
+  const discard = useCallback(() => {
+    for (const controller of controllers.current.values()) controller.abort();
+    controllers.current.clear();
+    queueRef.current?.cancelAllQueued();
+    for (const entry of stagedRef.current) {
+      if (entry.previewUrl !== null) URL.revokeObjectURL(entry.previewUrl);
+    }
+    setStaged([]);
+    setRejections([]);
+  }, []);
+
+  const dismissRejections = useCallback(() => setRejections([]), []);
+
+  return { staged, rejections, addFiles, remove, retry, clear, discard, dismissRejections };
 }
 
+export interface UploadTask extends QueueTask {
+  file: File | null;
+}
 /**
  * Optimistic attachment for the composer preview — local blob URL until the
  * server row replaces it on confirm.

@@ -437,3 +437,82 @@
   .bc-lang-picker li button[aria-selected='true'] { background: #4a3f22; }
   .bc-lang-picker .bc-lang-code { color: #93a3b0; }
 }
+
+/* FR-WEB-DND — drag & drop upload. The overlay is pointer-events:none by
+   design: it must never steal the drag or it would cause dragleave loops. */
+.bc-drop-overlay { position: absolute; inset: 16px; z-index: 40; display: flex; align-items: center; justify-content: center; border: 2px dashed var(--chat-accent); border-radius: 24px; background: rgb(255 255 255 / 88%); backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px); pointer-events: none; animation: bc-drop-in 180ms ease; }
+.bc-drop-overlay::before { content: ''; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 1px rgb(255 255 255 / 60%); }
+@keyframes bc-drop-in { from { opacity: 0; transform: scale(0.985); } }
+.bc-drop-overlay[style*='display: none'] { animation: none; }
+.bc-chat-shell .bc-drop-card { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 24px 32px; text-align: center; color: var(--chat-ink); }
+.bc-drop-icon { position: relative; display: inline-flex; color: #8a6d1a; margin-bottom: 4px; }
+.bc-drop-count { position: absolute; top: -7px; right: -13px; min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; background: var(--chat-accent); color: var(--chat-ink); font-size: 12px; font-weight: 700; line-height: 22px; }
+.bc-chat-shell .bc-drop-title { font-size: 18px; font-weight: 700; }
+.bc-chat-shell .bc-drop-subtitle { font-size: 13px; color: var(--chat-muted); }
+.bc-chat-shell .bc-drop-types { font-size: 12px; color: var(--chat-muted); opacity: .85; }
+@media (prefers-reduced-motion: reduce) { .bc-drop-overlay { animation: none; } }
+@media (max-width: 640px) { .bc-drop-overlay { inset: 10px; border-radius: 18px; } }
+@media (prefers-color-scheme: dark) {
+  .bc-drop-overlay { background: rgb(23 30 36 / 92%); }
+  .bc-drop-overlay::before { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 8%); }
+  .bc-drop-icon { color: var(--chat-accent); }
+}
+
+/* FR-WEB-DND — the attachment tray shared by drop, picker and paste. */
+.bc-visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.bc-attach-wait-hint { margin: 2px 2px 0; font-size: 12px; color: #8a6d1a; }
+.bc-attach-tray { margin: 0 0 6px; border: 1px solid var(--chat-line); border-radius: 14px; background: rgb(255 255 255 / 72%); }
+.bc-attach-tray-head { display: flex; align-items: center; gap: 8px; padding: 5px 8px 4px 12px; border-bottom: 1px solid var(--chat-line); font-size: 12px; color: var(--chat-muted); }
+.bc-attach-tray-count { font-weight: 600; }
+.bc-attach-tray-space { flex: 1; }
+.bc-attach-tray-head button { border: 0; background: transparent; color: var(--chat-muted); font: inherit; cursor: pointer; border-radius: 8px; }
+.bc-attach-tray-head button:hover { color: var(--chat-ink); background: #f2f4f6; }
+.bc-attach-tray-add { width: 26px; height: 26px; font-size: 16px; line-height: 1; }
+.bc-attach-tray-clear { padding: 3px 10px; font-size: 12px; }
+.bc-attach-tray-row { display: flex; gap: 8px; padding: 8px; overflow-x: auto; scroll-behavior: smooth; }
+.bc-attach-card { position: relative; display: flex; flex-direction: column; flex: 0 0 132px; min-width: 0; border: 1px solid var(--chat-line); border-radius: 12px; background: #fff; overflow: hidden; }
+.bc-attach-card[data-duplicate='true'] { border-color: #d9a514; }
+.bc-attach-thumb { position: relative; height: 68px; background: #f2f4f6; }
+.bc-attach-thumb-btn { display: block; width: 100%; height: 100%; padding: 0; border: 0; background: transparent; cursor: zoom-in; }
+.bc-attach-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.bc-attach-thumb-static { display: flex; align-items: center; justify-content: center; width: 100%; height: 100%; font-size: 26px; }
+.bc-attach-kind-icon[data-doc-group], .bc-attach-kind-icon { color: inherit; }
+.bc-attach-card[data-doc='pdf'] .bc-attach-thumb-static { color: #dc2626; }
+.bc-attach-card[data-doc='word'] .bc-attach-thumb-static { color: #2563eb; }
+.bc-attach-card[data-doc='excel'] .bc-attach-thumb-static { color: #16a34a; }
+.bc-attach-card[data-doc='ppt'] .bc-attach-thumb-static { color: #ea580c; }
+.bc-attach-card[data-doc='archive'] .bc-attach-thumb-static { color: #d97706; }
+.bc-attach-card[data-doc='text'] .bc-attach-thumb-static { color: #64748b; }
+.bc-attach-card[data-doc='audio'] .bc-attach-thumb-static { color: #7c3aed; }
+.bc-attach-play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; border-radius: 999px; background: rgb(0 0 0 / 55%); color: #fff; font-size: 11px; pointer-events: none; }
+.bc-attach-remove { position: absolute; top: 3px; right: 3px; width: 22px; height: 22px; padding: 0; border: 0; border-radius: 999px; background: rgb(0 0 0 / 45%); color: #fff; font-size: 13px; line-height: 1; cursor: pointer; }
+.bc-attach-remove:hover { background: rgb(0 0 0 / 70%); }
+.bc-attach-meta { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px 7px; font-size: 11px; color: var(--chat-ink); }
+.bc-attach-meta .truncate { max-width: 100%; }
+.bc-attach-size { color: var(--chat-muted); }
+.bc-attach-status { color: var(--chat-muted); }
+.bc-attach-card[data-status='error'] .bc-attach-status { color: #dc2626; }
+.bc-attach-card[data-status='ready'] .bc-attach-status { color: #15803d; }
+.bc-attach-duplicate { color: #8a6d1a; }
+.bc-attach-retry { align-self: flex-start; margin-top: 2px; padding: 1px 8px; border: 1px solid var(--chat-line); border-radius: 999px; background: transparent; color: var(--chat-ink); font-size: 11px; cursor: pointer; }
+.bc-attach-retry:hover { background: #f2f4f6; }
+.bc-attach-progress { height: 4px; margin-top: 3px; border-radius: 999px; background: #e8ecf0; overflow: hidden; }
+.bc-attach-progress-fill { height: 100%; width: 0; border-radius: inherit; background: var(--chat-accent); transition: width 120ms linear; }
+.bc-attach-progress.is-indeterminate .bc-attach-progress-fill { width: 40%; animation: bc-attach-slide 1.1s ease-in-out infinite; }
+@keyframes bc-attach-slide { from { margin-left: -40%; } to { margin-left: 100%; } }
+@media (prefers-reduced-motion: reduce) { .bc-attach-progress.is-indeterminate .bc-attach-progress-fill { animation-duration: 0.01s; animation-iteration-count: 1; } }
+.bc-attach-rejects { position: relative; margin: 0 8px 8px; padding: 8px 30px 8px 10px; border: 1px solid #ecc8a0; border-radius: 10px; background: #fff8ec; font-size: 12px; color: #7a5410; }
+.bc-attach-rejects span[role='alert'] { display: block; font-weight: 600; margin-bottom: 2px; }
+.bc-attach-rejects ul { margin: 0; padding: 0; list-style: none; }
+.bc-attach-rejects button { position: absolute; top: 4px; right: 4px; width: 22px; height: 22px; border: 0; border-radius: 999px; background: transparent; color: inherit; font-size: 13px; cursor: pointer; }
+.bc-attach-rejects button:hover { background: rgb(0 0 0 / 6%); }
+@media (prefers-color-scheme: dark) {
+  .bc-attach-tray { border-color: #3a4650; background: rgb(32 42 51 / 85%); }
+  .bc-attach-tray-head { border-bottom-color: #3a4650; }
+  .bc-attach-tray-head button:hover { background: #2b3640; }
+  .bc-attach-card { background: #202a33; border-color: #3a4650; color: #e7edf2; }
+  .bc-attach-thumb { background: #2b3640; }
+  .bc-attach-progress { background: #3a4650; }
+  .bc-attach-rejects { border-color: #5a4a28; background: #2b2618; color: #e8c979; }
+  .bc-attach-wait-hint { color: #e8c979; }
+}
