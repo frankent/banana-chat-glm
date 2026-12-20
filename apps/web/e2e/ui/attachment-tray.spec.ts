@@ -21,23 +21,29 @@ async function openComposer(page: Page) {
   return chat;
 }
 
-/** Hold every storage PUT until the test ends: uploads stay mid-flight. */
-async function holdStorageUploads(page: Page) {
-  await page.route('**/__ui-storage/**', () => new Promise<void>(() => {}));
+/** Hold every storage PUT until released: uploads stay mid-flight. Returns the release. */
+function holdStorageUploads(page: Page): () => void {
+  let release: () => void = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  void page.route('**/__ui-storage/**', async (route) => {
+    await gate;
+    await route.fallback(); // the fixture's storage sink answers after the gate opens
+  });
+  return release;
 }
 
 async function stageHeldUpload(page: Page) {
-  await holdStorageUploads(page);
+  const release = holdStorageUploads(page);
   const png = await readPng();
   await pasteFiles(page, [{ name: 'in-flight.png', type: 'image/png', bytes: png }]);
   const card = cards(page).first();
   await expect(card).toHaveAttribute('data-status', 'uploading');
-  return card;
+  return { card, release };
 }
 
 test('TC-WEB-DND-051 text plus an in-flight upload never sends until uploads finish', async ({ page }) => {
   const chat = await openComposer(page);
-  const card = await stageHeldUpload(page);
+  const { card } = await stageHeldUpload(page);
 
   await input(page).fill('คำอธิบายประกอบไฟล์');
   const send = sendButton(page);
@@ -49,6 +55,51 @@ test('TC-WEB-DND-051 text plus an in-flight upload never sends until uploads fin
   await expect(card, 'the upload keeps running; nothing auto-sends later').toHaveAttribute('data-status', 'uploading');
 
   await expect(page.getByTestId('attach-wait-hint')).toBeVisible();
+  expect(await page.getByTestId('attach-wait-hint').textContent()).toContain('กรุณารอให้อัปโหลดไฟล์เสร็จก่อนส่ง');
+});
+
+test('TC-WEB-DND-052 the wait hint clears when uploads settle', async ({ page }) => {
+  const chat = await openComposer(page);
+  const { card, release } = await stageHeldUpload(page);
+
+  await input(page).fill('คำอธิบายประกอบไฟล์');
+  await input(page).press('Enter');
+  await expect(page.getByTestId('attach-wait-hint')).toBeVisible();
+
+  release();
+  await expect(card).toHaveAttribute('data-status', 'ready');
+  await expect(sendButton(page)).toBeEnabled();
+  await expect(page.getByTestId('attach-wait-hint'), 'settling the uploads clears the hint').toHaveCount(0);
+
+  // the hint must not re-appear on a fresh upload without a new blocked Enter
+  const png2 = await readPng();
+  await page.route('**/__ui-storage/**', () => new Promise<void>(() => {}));
+  await pasteFiles(page, [{ name: 'second.png', type: 'image/png', bytes: png2 }]);
+  await expect(cards(page).nth(1)).toHaveAttribute('data-status', 'uploading');
+  await expect(page.getByTestId('attach-wait-hint'), 'no Enter was pressed — no hint').toHaveCount(0);
+});
+
+test('TC-WEB-DND-053 a permanent rejection gets its own blocked wording, not the wait hint', async ({ page }) => {
+  const chat = await openComposer(page);
+  const png = await readPng();
+  await page.route('**/api/v1/uploads**', async (route) => {
+    if (route.request().method() === 'POST') {
+      return route.fulfill({ status: 422, json: { error: { code: 'MEDIA_TYPE_BLOCKED', message: 'blocked', request_id: null } } });
+    }
+    return route.fallback();
+  });
+
+  await pasteFiles(page, [{ name: 'trap.png', type: 'image/png', bytes: png }]);
+  const card = cards(page).first();
+  await expect(card).toHaveAttribute('data-status', 'error');
+
+  await input(page).fill('still want to say this');
+  await input(page).press('Enter');
+  await expect(sendButton(page)).toBeDisabled();
+  const hint = page.getByTestId('attach-wait-hint');
+  await expect(hint).toBeVisible();
+  expect(await hint.textContent()).toContain('ลบออกหรือลองใหม่');
+  expect(await hint.textContent(), 'the wait-for-upload wording is wrong for a permanent rejection').not.toContain('กรุณารอให้อัปโหลดไฟล์เสร็จก่อนส่ง');
 });
 
 test('TC-WEB-DND-020 drop, picker and paste all feed one tray', async ({ page }) => {
