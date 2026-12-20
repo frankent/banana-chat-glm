@@ -29,7 +29,7 @@ export function rawDrop(page: Page, files: SyntheticDropFile[]): Promise<unknown
     ({ files }) => {
       const data = new DataTransfer();
       for (const file of files) {
-        const bytes = file.bytes === undefined ? new Uint8Array([137, 80, 78, 71]) : Uint8Array.from(atob(file.bytes), (c) => c.charCodeAt(0));
+        const bytes = file.bytes === undefined ? new Uint8Array([137, 80, 78, 71]) : (() => { try { return Uint8Array.from(atob(file.bytes), (c) => c.charCodeAt(0)); } catch (e) { throw new Error('ATOB-FAIL input=[' + String(file.bytes).slice(0, 48) + '] len=' + String(file.bytes).length + ' type=' + typeof file.bytes); } })();
         data.items.add(new File([bytes], file.name, { type: file.type }));
       }
       const event = new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: data });
