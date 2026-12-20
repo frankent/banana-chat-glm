@@ -1252,6 +1252,47 @@ paths:
         '410': {description: 'ROOM_EXPIRED — the room is an expired secret room'}
         '422': {description: VALIDATION_FAILED}
         '429': {description: 'export-read rate limit exceeded (120/min per token)'}
+  /rooms/{roomId}/messages/{messageId}/translate:
+    post:
+      summary: API-260 — Translate one message (FR-TR / DEC-110)
+      description: >
+        Viewer-private translation through the AI provider stack. The server reads the message
+        itself (the client never sends text); membership + AiGate consent/allowlist + the shared
+        FR-AI-010 daily quota apply. No message row, no broadcast, no notification. Errors:
+        403 ROOM_NOT_MEMBER / AI_*, 404 NOT_FOUND, 422 TR_LANGUAGE_UNSUPPORTED /
+        TR_NOT_TRANSLATABLE / AI_MESSAGE_TOO_LONG, 429 AI_QUOTA_EXCEEDED / TR_IN_PROGRESS,
+        503 AI_PROVIDER_ERROR, 504 AI_PROVIDER_TIMEOUT.
+      security:
+        - bearerAuth: []
+      parameters:
+        - { name: roomId, in: path, required: true, schema: { type: string } }
+        - { name: messageId, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [target_language]
+              properties:
+                target_language:
+                  type: string
+                  description: One of the FR-TR registry codes (th, en, zh-CN, zh-TW, ja, ko, vi, lo, my, km, ms, id, fil, hi, fr, de, es, pt, ru, ar, it, nl, tr, pl)
+      responses:
+        '200':
+          description: Translation (source_version = the message's edit_count)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  data:
+                    type: object
+                    properties:
+                      message_id: {type: string}
+                      target_language: {type: string}
+                      translated_text: {type: string}
+                      source_version: {type: integer}
   /rooms/{roomId}/messages:
     parameters:
       - { name: roomId, in: path, required: true, schema: { type: string } }
