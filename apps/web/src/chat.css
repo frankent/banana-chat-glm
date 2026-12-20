@@ -387,3 +387,53 @@
 @media (max-width: 767px) {
   .bc-forward-dialog { inset: auto 0 0; transform: none; width: 100%; padding: 12px 12px max(14px, env(safe-area-inset-bottom)); }
 }
+
+/* FR-TR / DEC-110 — in-bubble message translation. The section inherits the
+   bubble surface via currentColor so it is correct on both message tints and
+   under prefers-color-scheme: dark without restyling the bubble itself. */
+.bc-translation { margin-top: 7px; padding-top: 6px; border-top: 1px solid color-mix(in srgb, currentColor 14%, transparent); animation: bc-tr-in 200ms ease; }
+@keyframes bc-tr-in { from { opacity: 0; transform: translateY(4px); } }
+@media (prefers-reduced-motion: reduce) { .bc-translation { animation: none; } }
+.bc-translation-header { display: flex; align-items: center; gap: 6px; font-size: 11.5px; line-height: 1; opacity: .82; }
+.bc-translation-header-space { flex: 1; }
+.bc-translation-pill { display: inline-flex; align-items: center; gap: 3px; max-width: 130px; padding: 3px 8px; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); border-radius: 999px; background: transparent; color: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; }
+.bc-translation-pill:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+.bc-translation-pill .bc-lang-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bc-translation-control { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: 0; border-radius: 8px; background: transparent; color: inherit; cursor: pointer; opacity: .8; }
+.bc-translation-control:hover { background: color-mix(in srgb, currentColor 8%, transparent); opacity: 1; }
+.bc-translation-copied { font-size: 11px; opacity: .8; }
+.bc-translation-text { margin-top: 5px; font-size: 13.5px; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bc-tr-skeleton { margin-top: 6px; }
+.bc-tr-skeleton span { display: block; height: 11px; margin: 6px 0; border-radius: 6px; background: currentColor; opacity: .12; animation: bc-tr-pulse 1.2s ease-in-out infinite; }
+.bc-tr-skeleton span:nth-child(2) { width: 78%; animation-delay: .12s; }
+.bc-tr-skeleton span:nth-child(3) { width: 55%; animation-delay: .24s; }
+@keyframes bc-tr-pulse { 50% { opacity: .045; } }
+@media (prefers-reduced-motion: reduce) { .bc-tr-skeleton span { animation-duration: 0.01s; animation-iteration-count: 1; } }
+.bc-tr-error { display: flex; align-items: center; gap: 8px; margin-top: 5px; font-size: 12px; }
+.bc-tr-error p { margin: 0; }
+.bc-tr-error button { padding: 2px 10px; border: 1px solid color-mix(in srgb, currentColor 28%, transparent); border-radius: 999px; background: transparent; color: inherit; font-size: 11.5px; cursor: pointer; }
+.bc-tr-error button:hover { background: color-mix(in srgb, currentColor 8%, transparent); }
+
+/* Language picker: anchored popover on fine pointers, bottom sheet on touch. */
+.bc-lang-picker { position: fixed; inset: auto; left: var(--picker-left, 16px); top: var(--picker-top, 16px); width: min(300px, calc(100vw - 24px)); max-height: min(360px, 70dvh); margin: 0; padding: 7px; border: 1px solid #e3e8ed; border-radius: 16px; background: #fff; color: #202b36; box-shadow: 0 16px 60px #1b293330; font-family: inherit; overflow-y: auto; animation: bc-tr-in 180ms ease; }
+@media (prefers-reduced-motion: reduce) { .bc-lang-picker { animation: none; } }
+.bc-lang-picker::backdrop { background: #192b3912; }
+.bc-lang-search { display: flex; align-items: center; gap: 8px; margin: 2px 4px 7px; padding: 0 8px; border-bottom: 1px solid #edf0f2; color: #607080; }
+.bc-lang-search input { width: 100%; min-height: 34px; border: 0; background: transparent; font: inherit; font-size: 13px; color: inherit; outline: none; }
+.bc-lang-picker ul { margin: 0; padding: 0; list-style: none; }
+.bc-lang-picker li button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 40px; padding: 8px 12px; border: 0; border-radius: 9px; background: transparent; color: inherit; font-size: 13px; cursor: pointer; }
+.bc-lang-picker li button:hover { background: #f2f4f6; }
+.bc-lang-picker li button[aria-selected='true'] { background: #fff3c4; }
+.bc-lang-picker .bc-lang-label { flex: 1; text-align: left; }
+.bc-lang-picker .bc-lang-code { font-size: 11px; color: #607080; }
+@media (max-width: 480px), (hover: none) and (pointer: coarse) {
+  .bc-lang-picker { left: 50% !important; right: auto; top: auto !important; bottom: 0; transform: translateX(-50%); width: min(100vw, 460px); max-height: 72dvh; border-radius: 22px 22px 0 0; padding: 10px 12px max(14px, env(safe-area-inset-bottom)); }
+}
+@media (prefers-color-scheme: dark) {
+  .bc-lang-picker { background: #202a33; border-color: #3a4650; color: #e7edf2; box-shadow: 0 16px 60px #00000066; }
+  .bc-lang-picker::backdrop { background: #0c121655; }
+  .bc-lang-search { border-bottom-color: #3a4650; color: #93a3b0; }
+  .bc-lang-picker li button:hover { background: #2b3640; }
+  .bc-lang-picker li button[aria-selected='true'] { background: #4a3f22; }
+  .bc-lang-picker .bc-lang-code { color: #93a3b0; }
+}

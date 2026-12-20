@@ -13,6 +13,8 @@ import { MessageLinkCard, hiddenBodyRef, messageCardInfo } from './links/Message
 import { REACTION_PRESETS, type UserStub, type Attachment, type Message, type ReactionCount, type ReactionUsers } from '@banana-chat/shared';
 import { ApiError } from '@banana-chat/api-client';
 import { reactToMessage, sortReactions, type MessageStore } from '@banana-chat/chat-core';
+import { translationCache } from '../lib/translation-cache';
+import { MessageTranslation } from './MessageTranslation';
 import { reactionsText } from '../lib/reactions-text';
 
 const ReactionPicker = lazy(() => import('./ReactionPicker').then(module => ({ default: module.ReactionPicker })));
@@ -290,6 +292,7 @@ export function MessageItem({ message, mine, canModerate = false, grouped = fals
   const reactionOpenRef = useRef<HTMLButtonElement>(null);
   const peopleReturn = useRef<HTMLElement | null>(null);
   const [quickOpen, setQuickOpen] = useState(false);
+  const [translationOpen, setTranslationOpen] = useState(false);
   const [reactionDialog, setReactionDialog] = useState<{ type: 'picker' } | { type: 'reactors'; emoji: string | null } | null>(null);
   const previousReactionDialog = useRef(reactionDialog);
   const [quickBelow, setQuickBelow] = useState(false);
@@ -382,6 +385,27 @@ export function MessageItem({ message, mine, canModerate = false, grouped = fals
     if (editing) inputRef.current?.focus();
   }, [editing]);
 
+  // FR-TR — restore a still-expanded translation on remount, and drop the
+  // cache when the message was deleted or has since been edited (the stored
+  // sourceVersion no longer matches edit_count).
+  const { me } = useSession();
+  useEffect(() => {
+    if (me === null) return;
+    const scope = { userId: me.id, workspaceId: message.workspace_id, roomId: message.room_id, messageId: message.id };
+    if (message.deleted_at !== null) {
+      translationCache.drop(scope);
+      return;
+    }
+    const record = translationCache.load(scope);
+    if (record === null) return;
+    if (record.sourceVersion !== message.edit_count) {
+      translationCache.drop(scope);
+      return;
+    }
+    if (record.expanded) setTranslationOpen(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- per message lifecycle: id, deletion, edits
+  }, [message.id, message.deleted_at, message.edit_count]);
+
   if (message.type === 'system' && message.system_event?.event === 'call_started' && !message.deleted_at) {
     return <CallStartedCard message={message} />;
   }
@@ -400,8 +424,11 @@ export function MessageItem({ message, mine, canModerate = false, grouped = fals
   const mayEdit = mine && !message.forwarded_from && !deleted && !pending && onEdit !== undefined;
   const mayDelete = !pending && !deleted && (mine || canModerate) && onDelete !== undefined;
   const mayForward = !pending && !deleted && !secretActive && onForward !== undefined;
+  const mayTranslate = !pending && !deleted && !secretActive
+    && (message.type === 'text' || message.type === 'image' || message.type === 'video')
+    && message.body !== null && message.body.trim() !== '';
   const compactText = !deleted && !editing && message.attachments.length === 0 && message.body !== null && message.body.trim().length > 0 && message.body.length <= 60 && !/[\n`#*|]/.test(message.body);
-  const hasActions = !pending && !editing && !deleted && Boolean(mayEdit || mayDelete || mayForward || onReply || onPin || mayReact);
+  const hasActions = !pending && !editing && !deleted && Boolean(mayEdit || mayDelete || mayForward || mayTranslate || onReply || onPin || mayReact);
 
   const submitEdit = async () => {
     const body = draft.trim();
@@ -488,6 +515,7 @@ export function MessageItem({ message, mine, canModerate = false, grouped = fals
             )}
             {message.body !== null && <div ref={linkCard.hideBody ? hiddenBodyRef : undefined} className={linkCard.hideBody ? 'bc-markdown bc-link-body-hidden' : 'bc-markdown'}><Markdown content={message.body} /></div>}
             {linkCard.card !== null && <MessageLinkCard card={linkCard.card} />}
+            {translationOpen && <MessageTranslation message={message} onClose={() => setTranslationOpen(false)} />}
           </>
         )}
         {mayReact && reactions.length > 0 && <div className="bc-reaction-area" data-testid={`reaction-area-${message.id}`}>
@@ -524,6 +552,7 @@ export function MessageItem({ message, mine, canModerate = false, grouped = fals
               {onReply && <button aria-label="Reply" onClick={() => {setActionsOpen(false);onReply(message);}}><Icon name="reply" size={18} />{text('message.reply')}</button>}
               {onPin && <button aria-label="Pin message" onClick={() => {setActionsOpen(false);onPin(message);}}><Icon name="pin" size={18} />{text('chat.pin')}</button>}
               {mayForward && <button onClick={() => { setActionsOpen(false); onForward?.(message, actionsToggleRef.current); }}><Icon name="arrow" size={18} />{text('message.forward')}</button>}
+              {mayTranslate && <button aria-label={text('message.translate')} data-testid="translate-button" onClick={() => { setActionsOpen(false); setTranslationOpen(true); }}><Icon name="languages" size={18} />{text('message.translate')}</button>}
               {mayEdit && <button aria-label="Edit message" data-testid="edit-button" onClick={() => {setActionsOpen(false);setDraft(message.body ?? '');setError(null);setEditing(true);}}><Icon name="edit" size={18} />{text('message.edit')}</button>}
               {mayDelete && <button className="is-destructive" aria-label="Delete message" data-testid="delete-button" onClick={() => setDeleteConfirm(true)}><Icon name="trash" size={18} />{text('message.delete')}</button>}
             </>}

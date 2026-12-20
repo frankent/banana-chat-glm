@@ -81,6 +81,10 @@ export async function installChatFixture(page: Page, opts: { aiConsented?: boole
   let releaseReactionPut: (() => void) | undefined;
   const reactionMembers = [me, peer];
   let releaseOlder: (() => void) | undefined;
+  const translateRequests: Array<{ messageId: string; language: string }> = [];
+  let translateFailure: { status: number; code: string } | null = null;
+  let translateGate: Promise<void> | null = null;
+  let releaseTranslate: (() => void) | undefined;
   const sockets = new Set<WebSocketRoute>();
   const channels = new Set<string>();
   await page.addInitScript(() => localStorage.setItem('orgchat.refresh', 'synthetic-ui-token'));
@@ -134,6 +138,23 @@ export async function installChatFixture(page: Page, opts: { aiConsented?: boole
       return respond({ message_id: messageId, reactions: users });
     }
     if (path === '/broadcasting/auth') return route.fulfill({ json: { auth: 'synthetic:signature' } });
+    // API-260 (FR-TR) — mock the translate endpoint like reactions: requests are
+    // recorded, failures/gates are opt-in, text is deterministic per (message, lang).
+    const translateMatch = path.match(/^\/rooms\/[^/]+\/messages\/([^/]+)\/translate$/);
+    if (translateMatch && request.method() === 'POST') {
+      const messageId = translateMatch[1]!;
+      const { target_language: language } = request.postDataJSON() as { target_language: string };
+      translateRequests.push({ messageId, language });
+      if (translateGate) await translateGate;
+      if (translateFailure !== null) {
+        const failure = translateFailure;
+        translateFailure = null;
+        return route.fulfill({ status: failure.status, json: { error: { code: failure.code, message: 'Synthetic translate failure' } } });
+      }
+      const source = fixtureMessages.find((item) => item.id === messageId);
+      const translated = `[${language}] ${(source?.body ?? '…').replace(/\n+/g, ' ')}`;
+      return respond({ message_id: messageId, target_language: language, translated_text: translated, source_version: source?.edit_count ?? 0 });
+    }
     if (path === '/auth/refresh') return respond({ access_token: 'synthetic-access', refresh_token: 'synthetic-ui-token' });
     if (path === '/me') return respond({ user: { ...me, locale: opts.locale ?? 'th', is_system_admin: opts.systemAdmin ?? false }, settings: { locale: opts.locale ?? 'th', timezone: 'Asia/Bangkok', notification: null } });
     if (path === '/me/workspaces') return respond([{ workspace: { id: 'ui-workspace', slug: 'ui-studio', name: 'Banana Studio', status: 'active' }, role: 'member', unread_rooms_count: 2, total_unread: 128 }]);
@@ -259,6 +280,10 @@ export async function installChatFixture(page: Page, opts: { aiConsented?: boole
     failNextReactionLimit: () => { reactionLimitFailure = true; },
     holdReactionPut: () => { reactionPutGate = new Promise<void>(resolve => { releaseReactionPut = resolve; }); },
     releaseReactionPut: () => { releaseReactionPut?.(); reactionPutGate = null; },
+    translateRequests,
+    failTranslate: (failure: { status: number; code: string } | null) => { translateFailure = failure; },
+    holdTranslate: () => { translateGate = new Promise<void>(resolve => { releaseTranslate = resolve; }); },
+    releaseTranslate: () => { releaseTranslate?.(); translateGate = null; },
     setReactionCountOverride: (messageId: string, counts: Array<{ emoji: string; count: number }>) => { reactionCountOverrides.set(messageId, counts); },
     seedReaction: (messageId: string, emoji: string, user = peer.id) => {
       let byEmoji = reactionState.get(messageId); if (!byEmoji) { byEmoji = new Map(); reactionState.set(messageId, byEmoji); }

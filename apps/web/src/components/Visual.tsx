@@ -52,6 +52,9 @@ const paths = {
   plus: <path d="M12 5v14M5 12h14" />,
   minus: <path d="M5 12h14" />,
   eyeOff: <><path d="M2 12s3.5-7 10-7c1.9 0 3.5.5 4.9 1.2M22 12s-3.5 7-10 7c-1.9 0-3.5-.5-4.9-1.2M9.9 9.9a3 3 0 0 0 4.2 4.2" /><path d="m3 3 18 18" /></>,
+  // FR-TR — message context menu "Translate" (Languages glyph: A/文 pair)
+  languages: <><path d="M4 5h7M7.5 3v2M10 5c-.7 3-3.2 5.5-6.5 6.8M5.5 8c1.1 2.4 3.4 4.4 5.8 5.5" /><path d="m12.5 20 3.8-8.5L20 20M13.9 17h4.9" /></>,
+  copy: <><rect x="9" y="9" width="11" height="11" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></>,
 };
 export function Icon({ name, size = 20 }: { name: keyof typeof paths; size?: number }) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.65" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{paths[name]}</svg>;
