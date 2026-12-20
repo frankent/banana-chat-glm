@@ -6,6 +6,7 @@ use App\Jobs\PurgeDeletedAiConversations;
 use App\Jobs\PurgeExpiredUploads;
 use App\Jobs\PurgeOrphanAttachments;
 use App\Jobs\PurgeRotatedRefreshTokens;
+use App\Jobs\ReapStuckAiGenerations;
 use App\Jobs\ReconcileCalls;
 use App\Jobs\ReconcileMeetings;
 use App\Jobs\RollupAiUsage;
@@ -45,6 +46,9 @@ Schedule::job(new PurgeRotatedRefreshTokens)->dailyAt('03:20')->onOneServer();
 
 // NFR-OPS-011 — provider error-rate / first-token p95 alert rules (TASK-INF-014)
 Schedule::command('ai:check-alerts')->everyFiveMinutes()->onOneServer();
+
+// FR-AI-003 / DEC-109 — finalize rows whose worker died without running fail()
+Schedule::job(new ReapStuckAiGenerations)->everyFiveMinutes()->onOneServer();
 
 // TASK-BE-041 / FR-KAN-004 — durable reminders, one scheduler owner.
 Schedule::job(new NotifyDueTickets)->everyMinute()->onOneServer()->withoutOverlapping();
