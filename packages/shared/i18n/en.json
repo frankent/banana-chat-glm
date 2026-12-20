@@ -303,6 +303,7 @@
   "chat.dnd.subtitle": "Attach to {room}",
   "chat.dnd.types": "Images · Videos · Documents",
   "chat.dnd.waitUpload": "Wait for uploads to finish before sending",
+  "chat.dnd.blockedError": "A file failed to upload — remove it with × or retry before sending",
   "chat.attach.hint": "Attach files or drag them into the chat",
   "chat.attach.tray": "Attached files",
   "chat.attach.removeAll": "Remove all",

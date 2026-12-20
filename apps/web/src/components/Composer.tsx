@@ -75,7 +75,6 @@ export function Composer({ roomId, workspaceId, slug, senderId, members = [], re
   const [body, setBody] = useState('');
   const submitting = useRef(false);
   const [sendError, setSendError] = useState<string | null>(null);
-  const [waitHint, setWaitHint] = useState(false);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -83,6 +82,15 @@ export function Composer({ roomId, workspaceId, slug, senderId, members = [], re
   const draftKey = `orgchat.draft.${senderId}.${workspaceId}.${roomId}`;
   const maxLength = DEFAULT_SETTINGS['message.max_length'];
   const { staged, rejections, sendable, addFiles, remove, retry, clear, discard, dismissRejections } = useUploader(slug);
+  const [waitHint, setWaitHint] = useState<'upload' | 'error' | null>(null);
+  const uploadPending = staged.some((s) => s.status === 'queued' || s.status === 'creating' || s.status === 'uploading');
+  const errorPending = staged.some((s) => s.status === 'error');
+  // disarm the moment the blocker that armed it resolves — otherwise the
+  // next unrelated upload would show a hint nobody asked for
+  useEffect(() => {
+    if (waitHint === 'upload' && !uploadPending) setWaitHint(null);
+    if (waitHint === 'error' && !errorPending) setWaitHint(null);
+  }, [waitHint, uploadPending, errorPending]);
 
   // FR-WEB-DND — the chat surface's drag engine hands files to this composer.
   // A drop during an in-flight submit belongs to the NEXT message, so send()
@@ -206,9 +214,10 @@ export function Composer({ roomId, workspaceId, slug, senderId, members = [], re
     if (sendsNow) {
       event.preventDefault();
       if (!canSendNow()) {
-        // TC-WEB-DND-051 — blocked by an in-flight upload: show the hint and
-        // stop. The message is never sent automatically later.
-        if (staged.some((s) => s.status !== 'ready' && s.status !== 'processing')) setWaitHint(true);
+        // TC-WEB-DND-051/053 — blocked by attachments: name the actual blocker
+        // (in-flight vs failed) and never auto-send later.
+        if (errorPending) setWaitHint('error');
+        else if (uploadPending) setWaitHint('upload');
         return;
       }
       void send();
@@ -266,7 +275,8 @@ export function Composer({ roomId, workspaceId, slug, senderId, members = [], re
     <div className="bc-composer relative" onPaste={onPaste}>
       {reply && <div className="bc-reply-compose"><span><strong>Reply to {reply.sender?.display_name ?? 'message'}</strong><small>{reply.body ?? reply.attachments[0]?.original_name}</small></span><button aria-label="Cancel reply" onClick={onReplyClear}>✕</button></div>}
       {sendError && <p role="alert" className="text-sm text-red-600">{sendError}</p>}
-      {waitHint && staged.some((s) => s.status !== 'ready' && s.status !== 'processing') && <p className="bc-attach-wait-hint" role="status" data-testid="attach-wait-hint">{text('chat.dnd.waitUpload')}</p>}
+      {waitHint === 'upload' && uploadPending && <p className="bc-attach-wait-hint" role="status" data-testid="attach-wait-hint">{text('chat.dnd.waitUpload')}</p>}
+      {waitHint === 'error' && errorPending && <p className="bc-attach-wait-hint" role="status" data-testid="attach-wait-hint">{text('chat.dnd.blockedError')}</p>}
       {staged.length > 0 && (
         <div className="bc-attach-tray" data-testid="composer-attachments" role="region" aria-label={text('chat.attach.tray')}>
           <div className="bc-attach-tray-head">

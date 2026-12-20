@@ -303,6 +303,7 @@
   "chat.dnd.subtitle": "เพื่อแนบใน {room}",
   "chat.dnd.types": "รูปภาพ · วิดีโอ · เอกสาร",
   "chat.dnd.waitUpload": "กรุณารอให้อัปโหลดไฟล์เสร็จก่อนส่ง",
+  "chat.dnd.blockedError": "มีไฟล์ที่อัปโหลดไม่สำเร็จ — กด × ลบออกหรือลองใหม่ก่อนส่ง",
   "chat.attach.hint": "แนบไฟล์ หรือลากไฟล์มาวางในห้องแชท",
   "chat.attach.tray": "ไฟล์ที่แนบ",
   "chat.attach.removeAll": "ลบทั้งหมด",
