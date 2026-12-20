@@ -314,10 +314,6 @@ export function useUploader(slug: string, driver?: UploadDriver) {
           });
         });
       }
-      // newest item scrolls into view (the row is the scroll container)
-      requestAnimationFrame(() => {
-        document.querySelector('[data-testid="attach-tray-row"]')?.lastElementChild?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-      });
     },
     [patch],
   );

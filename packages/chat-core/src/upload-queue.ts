@@ -57,7 +57,9 @@ export function createUploadQueue<T extends QueueTask>(options: {
       pump();
     },
     cancelQueued(id) {
-      cancelled.add(id);
+      // Only queued ids enter the set — marking a running task would leak it
+      // in the set forever (running tasks never pass the shift check).
+      if (pending.some((task) => task.id === id)) cancelled.add(id);
     },
     cancelAllQueued() {
       pending.length = 0;

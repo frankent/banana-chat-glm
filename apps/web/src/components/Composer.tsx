@@ -106,6 +106,16 @@ export function Composer({ roomId, workspaceId, slug, senderId, members = [], re
   useEffect(() => () => discard(), [discard]);
 
   const [previewing, setPreviewing] = useState<StagedUpload | null>(null);
+  const trayRowRef = useRef<HTMLDivElement>(null);
+  const lastStagedCount = useRef(0);
+  // FR-WEB-DND — newest item scrolls into view, scoped to THIS tray (the hook
+  // is shared by board/notes/public chat, whose containers are not this row).
+  useEffect(() => {
+    if (staged.length > lastStagedCount.current) {
+      trayRowRef.current?.lastElementChild?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    lastStagedCount.current = staged.length;
+  }, [staged.length]);
 
   // FR-MEDIA-001 / DEC-099 — paste images from the clipboard. React's onPaste on the composer root
   // hears pastes that bubble up from the textarea and nothing else: no document listener, no
@@ -287,7 +297,7 @@ export function Composer({ roomId, workspaceId, slug, senderId, members = [], re
             <button type="button" className="bc-attach-tray-add" data-testid="attach-add-more" aria-label={text('chat.attach.addMore')} title={text('chat.attach.addMore')} onClick={(event) => { suspendPrivacyLock(60_000, event); fileInputRef.current?.click(); }}>+</button>
             <button type="button" className="bc-attach-tray-clear" data-testid="attach-remove-all" onClick={() => { for (const entry of staged) remove(entry.localId); }}>{text('chat.attach.removeAll')}</button>
           </div>
-          <div className="bc-attach-tray-row" data-testid="attach-tray-row">
+          <div className="bc-attach-tray-row" data-testid="attach-tray-row" ref={trayRowRef}>
             {staged.map((s) => (
               <article
                 key={s.localId}
@@ -314,7 +324,7 @@ export function Composer({ roomId, workspaceId, slug, senderId, members = [], re
                     className="bc-attach-remove"
                     data-testid="attach-remove"
                     aria-label={text('chat.attach.remove').replace('{name}', s.filename)}
-                    onClick={() => remove(s.localId)}
+                    onClick={() => { if (previewing?.localId === s.localId) setPreviewing(null); remove(s.localId); }}
                   >×</button>
                 </div>
                 <div className="bc-attach-meta">
@@ -338,7 +348,7 @@ export function Composer({ roomId, workspaceId, slug, senderId, members = [], re
                   <span className="bc-attach-status" data-testid="attach-status">
                     {s.status === 'error' ? text(s.error ?? 'chat.attach.uploadFailed') : text(STATUS_KEY[s.status])}
                   </span>
-                  {s.duplicate && <span className="bc-attach-duplicate" role="status">{text('chat.attach.duplicate')}</span>}
+                  {s.duplicate && <span className="bc-attach-duplicate">{text('chat.attach.duplicate')}</span>}
                   {s.status === 'error' && !s.permanent && (
                     <button type="button" className="bc-attach-retry" data-testid="attach-retry" aria-label={text('chat.attach.retry').replace('{name}', s.filename)} onClick={() => retry(s.localId)}>{text('chat.retry')}</button>
                   )}

@@ -105,6 +105,24 @@ describe('createUploadQueue', () => {
     await vi.waitFor(() => expect(started).toEqual(['boom', 'next']));
   });
 
+  it('cancelQueued ignores ids that are already running (no set leak)', async () => {
+    const gate = deferred();
+    const started: string[] = [];
+    const queue = createUploadQueue<TestTask>({
+      concurrency: 1,
+      run: (task) => {
+        started.push(task.id);
+        return gate.done;
+      },
+    });
+    queue.push({ id: 'running' });
+    await vi.waitFor(() => expect(started).toEqual(['running']));
+    queue.cancelQueued('running'); // a running task is not the queue's to cancel
+    gate.resolve();
+    await vi.waitFor(() => expect(queue.stats()).toEqual({ active: 0, queued: 0 }));
+    expect(started).toEqual(['running']);
+  });
+
   it('cancelAllQueued drains everything not yet running', async () => {
     const gate = deferred();
     const started: string[] = [];
