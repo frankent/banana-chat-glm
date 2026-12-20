@@ -107,14 +107,35 @@ class OpenAiCompatibleProvider
      */
     public function chat(array $messages, ?string $model = null): string
     {
+        return $this->chatWithUsage($messages, $model)['content'];
+    }
+
+    /**
+     * chat() plus the usage frame, for callers that account tokens
+     * themselves (FR-TR translation). $temperature overrides the
+     * provider row (translation wants ≈0.1, not the chat default).
+     *
+     * @param  list<array{role: string, content: string}>  $messages
+     * @return array{content: string, usage: array{prompt_tokens: int, completion_tokens: int}}
+     */
+    public function chatWithUsage(array $messages, ?string $model = null, ?float $temperature = null): array
+    {
         $response = $this->post('/chat/completions', [
             'model' => $model ?? $this->config->model,
             'messages' => $messages,
-            'temperature' => (float) ($this->config->temperature ?? 0.7),
+            'temperature' => $temperature ?? (float) ($this->config->temperature ?? 0.7),
             'max_tokens' => min(4096, (int) ($this->config->max_output_tokens ?? 4096)),
         ]);
 
-        return (string) ($response->json('choices.0.message.content') ?? '');
+        $usage = $response->json('usage') ?? [];
+
+        return [
+            'content' => (string) ($response->json('choices.0.message.content') ?? ''),
+            'usage' => [
+                'prompt_tokens' => (int) ($usage['prompt_tokens'] ?? 0),
+                'completion_tokens' => (int) ($usage['completion_tokens'] ?? 0),
+            ],
+        ];
     }
 
     /**

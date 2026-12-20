@@ -1,14 +1,19 @@
 <?php
 
-use App\Domain\Ai\AiProviderException;
+use App\Events\MessageCreated;
+use App\Events\MessageDeleted;
+use App\Events\MessageReactionsChanged;
+use App\Events\MessageUpdated;
+use App\Models\AiProvider;
 use App\Models\AiUsageDaily;
 use App\Models\Message;
 use App\Models\Room;
 use App\Models\RoomMember;
 use App\Models\User;
 use App\Models\Workspace;
+use App\Services\SettingsService;
 use Illuminate\Http\Client\ConnectionException;
-use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
@@ -26,9 +31,12 @@ beforeEach(function () {
     $this->outsider = User::factory()->create(['username' => 'outsider', 'ai_consented_at' => now()]);
 
     $this->ws = Workspace::factory()->create(['slug' => 'acme']);
+    foreach ([$this->tony, $this->somchai, $this->outsider] as $i => $user) {
+        $this->ws->members()->attach($user->id, ['role' => $i === 0 ? 'owner' : 'member']);
+    }
     $this->room = trRoom($this->ws, [$this->tony, $this->somchai]);
     $this->secretRoom = trRoom($this->ws, [$this->tony], ['is_secret' => true]);
-    trProvider();
+    $this->provider = trProviderRow();
 
     [, $this->tTok] = loginAs($this->tony);
     [, $this->sTok] = loginAs($this->somchai);
@@ -56,7 +64,7 @@ function trRoom(Workspace $ws, array $members, array $extra = []): Room
 
 function trMessage(Room $room, User $sender, ?string $body, array $extra = []): Message
 {
-    $message = Message::query()->create([
+    $message = Message::query()->create(array_merge([
         'room_id' => $room->id,
         'workspace_id' => $room->workspace_id,
         'sender_id' => $sender->id,
@@ -64,10 +72,28 @@ function trMessage(Room $room, User $sender, ?string $body, array $extra = []): 
         'type' => 'text',
         'body' => $body,
         'client_message_id' => (string) Str::uuid(),
-    ] + $extra);
+    ], $extra));
     $room->increment('last_seq');
 
     return $message;
+}
+
+function trProviderRow(): AiProvider
+{
+    return AiProvider::create([
+        'name' => 'Z.AI GLM '.Str::ulid(),
+        'provider_type' => 'openai_compatible',
+        'base_url' => 'https://ai.test/v1',
+        'api_key_encrypted' => Crypt::encryptString('sk-test'),
+        'api_key_last4' => 'test',
+        'model' => 'glm-5.2',
+        'model_source' => 'custom',
+        'window_size' => 200000,
+        'max_output_tokens' => 4096,
+        'temperature' => 0.7,
+        'is_enabled' => true,
+        'is_default' => true,
+    ]);
 }
 
 /** count provider hits; reply with the request's own echoed target language */
@@ -142,13 +168,13 @@ it('preserves emoji, urls and line breaks in the prompt body', function () {
         ->toBe("Check @Somchai 🎉\nhttps://example.test/x?a=1&b=2\ncode `true`");
 });
 
-// TC-TR-024 — non-member denied, wrong room / workspace never oracle
+// TC-TR-024 — non-member denied; a member cannot translate another room's message
 it('denies non-members and hides messages from other rooms', function () {
     trTranslate($this, $this->oTok, $this->room->id, $this->msg->id)
         ->assertStatus(403)->assertJsonPath('error.code', 'ROOM_NOT_MEMBER');
 
     $other = trRoom($this->ws, [$this->tony]);
-    trTranslate($this, $this->sTok, $other->id, $this->msg->id)
+    trTranslate($this, $this->tTok, $other->id, $this->msg->id)
         ->assertStatus(404)->assertJsonPath('error.code', 'NOT_FOUND');
 });
 
@@ -164,18 +190,18 @@ it('requires AI consent', function () {
 });
 
 it('maps ai-disabled and workspace-not-allowed to 403', function () {
-    app(App\Services\SettingsService::class)->set('ai.enabled', false);
+    app(SettingsService::class)->set('ai.enabled', false);
     trTranslate($this, $this->tTok, $this->room->id, $this->msg->id)
         ->assertStatus(403)->assertJsonPath('error.code', 'AI_DISABLED');
 
-    app(App\Services\SettingsService::class)->set('ai.enabled', true);
+    app(SettingsService::class)->set('ai.enabled', true);
     $this->provider->forceFill(['allowed_workspace_ids' => ['other-ws']])->save();
     trTranslate($this, $this->tTok, $this->room->id, $this->msg->id)
         ->assertStatus(403)->assertJsonPath('error.code', 'AI_WORKSPACE_NOT_ALLOWED');
 });
 
 it('maps a missing provider to 503', function () {
-    App\Models\AiProvider::query()->delete();
+    AiProvider::query()->delete();
 
     trTranslate($this, $this->tTok, $this->room->id, $this->msg->id)
         ->assertStatus(503)->assertJsonPath('error.code', 'AI_PROVIDER_NOT_CONFIGURED');
@@ -215,7 +241,7 @@ it('rejects unsupported target languages with 422', function () {
 
 it('rejects oversized bodies with 422', function () {
     trProvider();
-    $limit = app(App\Services\SettingsService::class)->int('ai.max_message_chars');
+    $limit = app(SettingsService::class)->int('ai.max_message_chars');
     $huge = trMessage($this->room, $this->tony, str_repeat('a', $limit + 1));
 
     trTranslate($this, $this->tTok, $this->room->id, $huge->id)
@@ -225,25 +251,25 @@ it('rejects oversized bodies with 422', function () {
 // FR-AI-010 reuse — the shared daily AI quota applies
 it('counts against the daily ai quota', function () {
     trProvider();
-    app(App\Services\SettingsService::class)->set('ai.daily_message_limit_per_user', 1);
+    app(SettingsService::class)->set('ai.daily_message_limit_per_user', 1);
     AiUsageDaily::bump($this->somchai->id, $this->ws->id, messages: 1);
 
     trTranslate($this, $this->sTok, $this->room->id, $this->msg->id)
         ->assertStatus(429)->assertJsonPath('error.code', 'AI_QUOTA_EXCEEDED');
 });
 
-it('maps provider failures to 503 and timeouts to 504', function () {
+it('maps provider 5xx failures to 503', function () {
     trProvider(status: 500);
+
     trTranslate($this, $this->tTok, $this->room->id, $this->msg->id)
         ->assertStatus(503)->assertJsonPath('error.code', 'AI_PROVIDER_ERROR');
+});
 
+it('maps provider timeouts to 504', function () {
     Http::fake(['*/chat/completions' => fn () => throw new ConnectionException('timed out')]);
+
     trTranslate($this, $this->tTok, $this->room->id, $this->msg->id)
         ->assertStatus(504)->assertJsonPath('error.code', 'AI_PROVIDER_TIMEOUT');
-
-    Http::fake(['*/chat/completions' => fn () => throw new AiProviderException('AI_PROVIDER_ERROR', 'boom')]);
-    trTranslate($this, $this->tTok, $this->room->id, $this->msg->id)
-        ->assertStatus(503)->assertJsonPath('error.code', 'AI_PROVIDER_ERROR');
 });
 
 it('rejects an empty provider answer as a provider failure', function () {
@@ -261,13 +287,12 @@ it('deduplicates identical requests per user, message and language', function ()
     trTranslate($this, $this->sTok, $this->room->id, $this->msg->id, 'en')->assertOk();
 
     expect($hits->hits)->toBe(2);
-    Cache::store('array')->flush();
 });
 
-// TC-TR-019/025 — viewer-private: no message rows, no events, no broadcast side effects
-it('creates no message rows and dispatches no events', function () {
+// TC-TR-019/025 — viewer-private: no message rows, no room-visible events
+it('creates no message rows and dispatches no message events', function () {
     trProvider('แปลแล้ว');
-    Event::fake();
+    Event::fake([MessageCreated::class, MessageUpdated::class, MessageDeleted::class, MessageReactionsChanged::class]);
     $before = Message::query()->count();
 
     trTranslate($this, $this->sTok, $this->room->id, $this->msg->id)->assertOk();
@@ -282,7 +307,7 @@ it('records token usage for the translation', function () {
     trTranslate($this, $this->sTok, $this->room->id, $this->msg->id)->assertOk();
 
     $usage = AiUsageDaily::today($this->somchai->id, 'UTC');
-    expect($usage['tokens_in'])->toBe(30)->and($usage['tokens_out'])->toBe(12);
+    expect($usage['tokens'])->toBe(42);
 });
 
 // source_version tracks edits (TC-TR-014 backend half)

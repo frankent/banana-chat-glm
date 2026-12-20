@@ -197,6 +197,25 @@ class ApiException extends RuntimeException
         return new self('REACTION_LIMIT', 'ข้อความนี้มีอีโมจิครบจำนวนสูงสุดแล้ว', 422, ['max' => $max]);
     }
 
+    // ---- Message translation (FR-TR, §7.1) ----
+
+    public static function translationLanguageUnsupported(): self
+    {
+        return new self('TR_LANGUAGE_UNSUPPORTED', 'ไม่รองรับภาษาเป้าหมายนี้', 422);
+    }
+
+    /** Deleted/system/file/empty bodies and Phase-1-excluded secret rooms. */
+    public static function translationNotTranslatable(): self
+    {
+        return new self('TR_NOT_TRANSLATABLE', 'ข้อความนี้แปลไม่ได้', 422);
+    }
+
+    /** Another identical translation holds the dedup lock. */
+    public static function translationInProgress(): self
+    {
+        return new self('TR_IN_PROGRESS', 'กำลังแปลข้อความนี้อยู่ กรุณาลองอีกครั้ง', 429);
+    }
+
     // ---- Media errors (FR-MEDIA-001, §7.1) ----
 
     public static function mediaTooLarge(int $maxBytes): self

@@ -12,6 +12,7 @@ use App\Http\Controllers\Api\V1\MeController;
 use App\Http\Controllers\Api\V1\MeetingController;
 use App\Http\Controllers\Api\V1\MessageController;
 use App\Http\Controllers\Api\V1\MessageReactionController;
+use App\Http\Controllers\Api\V1\MessageTranslationController;
 use App\Http\Controllers\Api\V1\NotificationController;
 use App\Http\Controllers\Api\V1\PublicChatAgentController;
 use App\Http\Controllers\Api\V1\PublicChatPartnerController;
@@ -280,6 +281,9 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/rooms/{roomId}/messages/{messageId}/reactions', [MessageReactionController::class, 'index'])->whereUlid(['roomId', 'messageId']);
         Route::put('/rooms/{roomId}/messages/{messageId}/reactions', [MessageReactionController::class, 'put'])->whereUlid(['roomId', 'messageId'])->middleware('throttle:message-react');
         Route::delete('/rooms/{roomId}/messages/{messageId}/reactions', [MessageReactionController::class, 'destroy'])->whereUlid(['roomId', 'messageId'])->middleware('throttle:message-react');
+
+        // API-260 — FR-TR message translation (DEC-110); shares the ai-send limiter with the other provider-calling endpoints
+        Route::post('/rooms/{roomId}/messages/{messageId}/translate', [MessageTranslationController::class, 'store'])->whereUlid(['roomId', 'messageId'])->middleware('throttle:ai-send');
 
         // ---- TIER 3 — support agents (FR-PCHAT-004/005/006/009/010) --------
         // Authorisation is Decision A: active WorkspaceMember of X-Workspace-Id,
