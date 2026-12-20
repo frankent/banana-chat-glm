@@ -22,7 +22,7 @@ const staffRoom = {
 const chips = (page: Page) => page.locator('.bc-pchat-staged span');
 const chipStatus = (page: Page, index: number) => chips(page).nth(index).locator('small');
 
-async function staffComposer(page: Page) {
+async function staffComposer(page: Page, opts: { failUploadCreates?: boolean } = {}) {
   const chat = await installChatFixture(page, { uploads: true });
   const sent: Array<Record<string, unknown>> = [];
   let tickets = 0;
@@ -33,6 +33,9 @@ async function staffComposer(page: Page) {
   let pollReady = false;
 
   await page.route(`**/api/v1/public-chat/rooms/${ROOM_ID}/uploads`, async (route) => {
+    if (opts.failUploadCreates === true) {
+      return route.fulfill({ status: 422, json: { error: { code: 'MEDIA_TYPE_BLOCKED', message: 'blocked', request_id: null } } });
+    }
     tickets += 1;
     return route.fulfill({ json: { data: { attachment: { id: `pc-att-${tickets}`, status: 'processing' }, upload_url: `http://127.0.0.1:5180/__pchat-storage/pc-att-${tickets}`, multipart: null } } });
   });
@@ -113,4 +116,49 @@ test('TC-WEB-DND-046 public chat: blocked files surface a visible rejection', as
   await expect(summary).toContainText('this file type is blocked');
   await expect(chips(page)).toHaveCount(1);
   expect((sent.length), 'nothing sends while the rejection is unresolved').toBe(0);
+});
+
+test('TC-WEB-DND-047 staff composer: a failed file shows readable error text, not raw "error"', async ({ page }) => {
+  const { attach } = await staffComposer(page, { failUploadCreates: true });
+  const bytes = await png();
+
+  await attach.setInputFiles([{ name: 'rejected.png', mimeType: 'image/png', buffer: bytes }]);
+  const chip = page.locator('.bc-pchat-staged span').first();
+  await expect(chip).toHaveCount(1);
+  const text = await chip.textContent();
+  expect(text).toContain('This file type is blocked');
+  expect(text).toContain('remove it');
+  expect(text, 'the raw status word must not be the only signal').not.toBe('error');
+
+  await expect(page.locator('.bc-pchat-send')).toBeDisabled();
+});
+
+const VISITOR_CODE = 'b'.repeat(64);
+
+test('TC-WEB-DND-048 visitor composer: a failed file shows readable error text, not raw "error"', async ({ page }) => {
+  const chat = await installChatFixture(page, { uploads: true });
+  await page.route(`**/api/v1/public-chat/${VISITOR_CODE}**`, async (route) => {
+    const path = new URL(route.request().url()).pathname.replace(`/api/v1/public-chat/${VISITOR_CODE}`, '');
+    if (path === '' || path === '/') {
+      return route.fulfill({ json: { data: { room: { id: VISITOR_CODE, customer_name: 'Friday planning', provider_name: 'Banana Studio', status_public: 'open', locale: 'en', created_at: null, expires_at: '2026-12-02T09:00:00Z', last_seq: 1 }, viewer: { kind: 'guest', display_name: 'Mali', guest_id: 'g-mali' }, feature_enabled: true, can_send: true, closed_reason: null, requires_password: false, has_meeting: false } } });
+    }
+    if (path === '/messages') return route.fulfill({ json: { data: { last_seq: 1, messages: [] } } });
+    if (path === '/uploads' && route.request().method() === 'POST') {
+      return route.fulfill({ status: 422, json: { error: { code: 'MEDIA_TYPE_BLOCKED', message: 'blocked', request_id: null } } });
+    }
+    return route.fulfill({ json: { data: {} } });
+  });
+  await page.addInitScript((c) => localStorage.setItem(`bc.pchat.guest.${c}`, `pcg_${'a'.repeat(64)}`), VISITOR_CODE);
+  await page.goto(`/support/${VISITOR_CODE}`);
+  await expect(page.locator('.pc-composer')).toBeVisible();
+
+  await page.locator('.pc-attach input').setInputFiles([{ name: 'rejected.png', mimeType: 'image/png', buffer: await png() }]);
+  const chip = page.locator('.pc-staged span').first();
+  await expect(chip).toHaveCount(1);
+  const text = await chip.textContent();
+  expect(text).toContain('This file type is blocked');
+  expect(text).toContain('remove it');
+  expect(text, 'the raw status word must not be the only signal').not.toBe('error');
+
+  await expect(page.locator('.pc-composer-box button').last()).toBeDisabled();
 });
