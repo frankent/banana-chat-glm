@@ -227,6 +227,28 @@ served-bundle markers plus the full local e2e evidence against the same code
 are the verification of record. Production (`chat.gamecoms.net`) was not
 touched.
 
+### Fix-round redeploy (same day)
+
+```text
+$ git merge --ff-only origin/main   # ef09fdd..aba227b
+$ git rev-parse --short HEAD
+aba227b
+$ ./dc build nginx && ./dc up -d --no-deps --no-build --wait nginx
+ banana-chat-prod-nginx  Built
+ Container banana-chat-prod-nginx-1  Healthy
+$ curl -sS https://chat.cloudnds.com/api/v1/health
+{"status":"healthy","checks":{...,"queue":"ok (lag=0)"},"checked_at":"2026-12-20T..."}
+$ BUNDLE=$(curl -sS https://chat.cloudnds.com/ | grep -o 'assets/index-[^"]*\.js' | head -1)
+  # assets/index-DeGj3ooC.js
+$ grep -c "ลบออกหรือลองใหม่" <bundle>   # 1 — the fix-round wording is live
+$ grep -c "pchat-reject-summary" <bundle>   # 1 — public chat renders rejections
+```
+
+Rollback tags for the fix round:
+`banana-chat-rollback-{nginx,api,worker,scheduler}:aba227b-prev-dndfix`
+(the pre-round nginx image is also preserved as
+`banana-chat-rollback-nginx:5dc74b8-prev-dnd`).
+
 ## Screenshots
 
 All 16 in this folder, captured from the running SPA via Playwright
