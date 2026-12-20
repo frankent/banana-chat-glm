@@ -72,6 +72,7 @@ export function useChatFileDrop(options: {
   const dragRoom = useRef<string | null>(null);
   const lastDragOver = useRef(0);
   const watchdog = useRef<number | null>(null);
+  const leaveTimer = useRef<number | null>(null);
 
   const reset = () => {
     depth.current = 0;
@@ -81,8 +82,21 @@ export function useChatFileDrop(options: {
       window.clearInterval(watchdog.current);
       watchdog.current = null;
     }
+    if (leaveTimer.current !== null) {
+      window.clearTimeout(leaveTimer.current);
+      leaveTimer.current = null;
+    }
     setActive(false);
     setCount(null);
+  };
+
+  // cancels a pending deferred reset — a crossing dragenter/dragover means
+  // the null-relatedTarget leave was just Safari's per-crossing artifact
+  const cancelDeferredReset = () => {
+    if (leaveTimer.current !== null) {
+      window.clearTimeout(leaveTimer.current);
+      leaveTimer.current = null;
+    }
   };
 
   // ~1s without a dragover while the overlay is open → the drag is over
@@ -104,6 +118,7 @@ export function useChatFileDrop(options: {
     const items = event.dataTransfer?.items;
     setCount(items !== undefined && items.length > 0 ? items.length : null);
     lastDragOver.current = Date.now();
+    cancelDeferredReset();
     startWatchdog();
     setActive(true);
   };
@@ -122,19 +137,29 @@ export function useChatFileDrop(options: {
     const items = event.dataTransfer?.items;
     setCount(items !== undefined && items.length > 0 ? items.length : null);
     lastDragOver.current = Date.now();
+    cancelDeferredReset();
     startWatchdog();
     setActive(true);
   };
 
   const onDragLeave = (event: ReactDragEvent<HTMLElement>) => {
     if (!carriesFiles(event)) return;
-    // A leave whose relatedTarget is gone or outside the surface means the
-    // drag ended somewhere we cannot see (the entered element unmounted, or
-    // the pointer left the window) — depth counting would strand the overlay.
     const related = event.relatedTarget as Node | null;
     if (related !== null && surfaceRef.current !== null && surfaceRef.current.contains(related)) {
       depth.current -= 1;
       if (depth.current <= 0) reset();
+      return;
+    }
+    if (related === null) {
+      // Safari/WebKit: relatedTarget is null on EVERY intra-surface crossing,
+      // so the reset is deferred ~50ms and cancelled by the crossing
+      // dragenter/dragover. Null also covers leaving the window — the same
+      // beat is harmless there.
+      cancelDeferredReset();
+      leaveTimer.current = window.setTimeout(() => {
+        leaveTimer.current = null;
+        reset();
+      }, 50);
       return;
     }
     reset();
@@ -185,6 +210,7 @@ export function useChatFileDrop(options: {
       window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVisibility);
       if (watchdog.current !== null) window.clearInterval(watchdog.current);
+      if (leaveTimer.current !== null) window.clearTimeout(leaveTimer.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset is stable (closes over setters only)
   }, [surfaceRef]);
