@@ -46,8 +46,8 @@ class GenerateAiReply implements ShouldQueue
         SettingsService $settings,
     ): void {
         $message = AiMessage::query()->find($this->messageId);
-        if ($message === null || in_array($message->status, ['completed', 'cancelled'], true)) {
-            return; // purged or already finalized (cancel raced us)
+        if ($message === null || in_array($message->status, ['completed', 'cancelled', 'failed'], true)) {
+            return; // purged, already finalized, or reaped while the job sat queued (DEC-109)
         }
 
         $conversation = AiConversation::query()->findOrFail($message->conversation_id);
