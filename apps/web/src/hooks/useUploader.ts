@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import type { Attachment, AttachmentKind, AttachmentStatus, UploadTicket } from '@banana-chat/shared';
 import { uploadTicket, createUploadQueue, findDuplicateIndices, type QueueTask } from '@banana-chat/chat-core';
 import { ApiError } from '@banana-chat/api-client';
@@ -351,7 +351,19 @@ export function useUploader(slug: string, driver?: UploadDriver) {
 
   const dismissRejections = useCallback(() => setRejections([]), []);
 
-  return { staged, rejections, addFiles, remove, retry, clear, discard, dismissRejections };
+  /**
+   * FR-WEB-DND — the ONE send-gate contract for every consumer (composer,
+   * board, notes, public chat): send is allowed only when every staged file
+   * has finished (ready, or processing past its poll window). queued /
+   * creating / uploading / error all block — sending earlier would silently
+   * drop those files at the consumer's attachment filter.
+   */
+  const sendable = useMemo(
+    () => staged.every((s) => s.status === 'ready' || s.status === 'processing'),
+    [staged],
+  );
+
+  return { staged, rejections, sendable, addFiles, remove, retry, clear, discard, dismissRejections };
 }
 
 export interface UploadTask extends QueueTask {

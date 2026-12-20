@@ -82,7 +82,7 @@ export function Composer({ roomId, workspaceId, slug, senderId, members = [], re
   const fileInputRef = useRef<HTMLInputElement>(null);
   const draftKey = `orgchat.draft.${senderId}.${workspaceId}.${roomId}`;
   const maxLength = DEFAULT_SETTINGS['message.max_length'];
-  const { staged, rejections, addFiles, remove, retry, clear, discard, dismissRejections } = useUploader(slug);
+  const { staged, rejections, sendable, addFiles, remove, retry, clear, discard, dismissRejections } = useUploader(slug);
 
   // FR-WEB-DND — the chat surface's drag engine hands files to this composer.
   // A drop during an in-flight submit belongs to the NEXT message, so send()
@@ -134,15 +134,10 @@ export function Composer({ roomId, workspaceId, slug, senderId, members = [], re
     textareaRef.current?.focus();
   }, [draftKey]);
 
-  // TC-WEB-DND-051 — one condition gates the send button, Enter and send():
-  // a message goes out only when it has content AND every staged attachment
-  // has finished (ready, or processing past the poll window). Sending with
-  // queued/uploading/failed attachments would silently drop them at the
-  // filter below — partial attachment loss.
-  const canSendNow = () =>
-    (body.trim() !== '' || staged.length > 0)
-    && staged.every((s) => s.status === 'ready' || s.status === 'processing')
-    && !submitting.current;
+  // TC-WEB-DND-051 — one send-gate for the button, Enter and send(): content
+  // plus the hook's contract (every staged file ready/processing — see
+  // useUploader.sendable). Sending earlier silently drops the unsettled files.
+  const canSendNow = () => (body.trim() !== '' || staged.length > 0) && sendable && !submitting.current;
   const canSend = canSendNow();
 
   const send = async () => {

@@ -553,7 +553,7 @@ function Conversation({
     expires_at: view.room.expires_at,
   });
   const bannerKey = publicChatComposerBannerKey(composerState);
-  const busy = send.isPending || uploader.staged.some((s) => s.status === 'creating' || s.status === 'uploading');
+  const busy = send.isPending || !uploader.sendable;
 
   const isGuest = view.viewer?.kind === 'guest';
   const guestName = view.viewer?.display_name ?? '';
@@ -650,6 +650,19 @@ function Conversation({
                   </button>
                 </span>
               ))}
+            </div>
+          )}
+          {uploader.rejections.length > 0 && (
+            <div className="pc-staged-rejects" data-testid="pchat-reject-summary" role="alert">
+              <strong>{tr('chat.attach.rejectTitle').replace('{count}', String(uploader.rejections.length))}</strong>
+              <ul>
+                {uploader.rejections.map((rejection) => (
+                  <li key={`${rejection.name}:${rejection.reason}`}>
+                    {tr(rejection.reason === 'folder' ? 'chat.attach.rejectFolder' : 'chat.attach.rejectType').replace('{name}', rejection.name)}
+                  </li>
+                ))}
+              </ul>
+              <button type="button" aria-label={tr('chat.attach.rejectDismiss')} onClick={uploader.dismissRejections}>×</button>
             </div>
           )}
           <div className="pc-composer-box">

@@ -18,6 +18,17 @@ import type {
 } from "@banana-chat/shared";
 import { ticketKey, deadlineState, ticketLinkUrl } from "@banana-chat/chat-core";
 import { endpoints } from "../lib/api";
+
+/**
+ * FR-WEB-DND — useUploader errors are i18n keys (chat.attach.*); the board is
+ * English-only by design, so the keys map to readable strings here.
+ */
+const UPLOAD_ERROR_TEXT: Record<string, string> = {
+  "chat.attach.uploadFailed": "Upload failed",
+  "chat.attach.processFailed": "Processing the file failed",
+  "chat.attach.rejectType": "This file type is blocked",
+  "chat.attach.rejectTooLarge": "This file is too large",
+};
 import { useSession } from "../state/session";
 import { useEcho } from "../echo/EchoProvider";
 import { Avatar, Icon } from "../components/Visual";
@@ -469,7 +480,7 @@ function TicketEditor({
   const [version] = useState(ticket?.version),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  const { staged, addFiles, remove } = useUploader(slug);
+  const { staged, rejections, sendable, addFiles, remove } = useUploader(slug);
   const previews = useRef(new Set<string>());
   useEffect(() => {
     const active = new Set(
@@ -487,9 +498,20 @@ function TicketEditor({
   );
   const [images, setImages] = useState(ticket?.attachments ?? []);
   const [viewing, setViewing] = useState<(typeof images)[number] | null>(null);
-  const uploadBlocked = staged.some(
-    (s) => !s.attachmentId || !["ready", "processing"].includes(s.status),
-  );
+  const uploadBlocked = !sendable;
+  // FR-WEB-DND — client-rejected files surface through the drawer's existing
+  // error string (the board is English-only by design).
+  useEffect(() => {
+    if (rejections.length > 0) {
+      setError(
+        `${rejections.length} file(s) could not be attached — ` +
+          rejections
+            .map((r) => `${r.name} (${r.reason === "folder" ? "folders are not supported" : "this file type is blocked"})`)
+            .join(", "),
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- rejections are replaced wholesale per drop
+  }, [rejections]);
   const [labels, setLabels] = useState(ticket?.labels.join(", ") ?? "");
   const [due, setDue] = useState(() =>
     ticket?.due_at ? localDate(ticket.due_at) : "",
@@ -627,12 +649,15 @@ function TicketEditor({
               {a.previewUrl && <img src={a.previewUrl} alt={a.filename} />}
               <small>{a.filename}</small>
               <span role={a.error ? "alert" : "status"}>
-                {a.error ??
-                  (a.status === "ready"
+                {a.error
+                  ? UPLOAD_ERROR_TEXT[a.error] ?? a.error
+                  : a.status === "ready"
                     ? "Ready"
                     : a.status === "processing"
                       ? "Processing…"
-                      : "Uploading…")}
+                      : a.status === "queued"
+                        ? "Queued…"
+                        : "Uploading…"}
               </span>
               <button
                 type="button"

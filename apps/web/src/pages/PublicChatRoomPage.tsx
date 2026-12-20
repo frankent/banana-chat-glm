@@ -271,7 +271,7 @@ function AgentRoom({ roomId }: { roomId: string }) {
   const current = room.data.room;
   const claim = publicChatClaimState(current, me?.id ?? null);
   const canSend = current.status !== 'done';
-  const busy = send.isPending || uploader.staged.some((s) => s.status === 'creating' || s.status === 'uploading');
+  const busy = send.isPending || !uploader.sendable;
 
   return (
     <div className="bc-pchat-surface bc-pchat-room">
@@ -413,6 +413,19 @@ function AgentRoom({ roomId }: { roomId: string }) {
                 </button>
               </span>
             ))}
+          </div>
+        )}
+        {uploader.rejections.length > 0 && (
+          <div className="bc-pchat-rejects" data-testid="pchat-reject-summary" role="alert">
+            <strong>{en('chat.attach.rejectTitle').replace('{count}', String(uploader.rejections.length))}</strong>
+            <ul>
+              {uploader.rejections.map((rejection) => (
+                <li key={`${rejection.name}:${rejection.reason}`}>
+                  {en(rejection.reason === 'folder' ? 'chat.attach.rejectFolder' : 'chat.attach.rejectType').replace('{name}', rejection.name)}
+                </li>
+              ))}
+            </ul>
+            <button type="button" aria-label={en('chat.attach.rejectDismiss')} onClick={uploader.dismissRejections}>×</button>
           </div>
         )}
         {!canSend ? (
