@@ -14,6 +14,11 @@ use Illuminate\Support\Collection;
  * system prompt + injected user memories + rolling summary + recent
  * turns, kept under budget_in = window − max_output − 2% headroom.
  * Pure of network so it is unit-testable.
+ *
+ * DEC-108 — every user turn shown must be answered or being answered
+ * (assistant child pending/streaming, or finished with content), else the
+ * model answers stale questions; only the newest row stands alone, since
+ * the current generation is answering it (FR-AI-009 parent link).
  */
 class ContextBuilder
 {
@@ -56,9 +61,25 @@ class ContextBuilder
             ->get()
             ->all();
 
+        $answeredOrActive = AiMessage::query()
+            ->where('conversation_id', $conversation->id)
+            ->where('role', 'assistant')
+            ->whereIn('status', ['pending', 'streaming', 'completed', 'cancelled'])
+            ->get(['parent_message_id', 'status', 'content'])
+            ->filter(fn (AiMessage $child) => in_array($child->status, ['pending', 'streaming'], true)
+                || self::hasContent($child->content))
+            ->pluck('parent_message_id')
+            ->filter()
+            ->flip();
+
         $used = $systemTokens;
         $chosen = [];
-        foreach ($recent as $message) {
+        foreach ($recent as $i => $message) {
+            $unansweredUser = $message->role === 'user' && $i > 0 && ! $answeredOrActive->has($message->id);
+            $emptyAssistant = $message->role === 'assistant' && ! self::hasContent($message->content);
+            if ($unansweredUser || $emptyAssistant) {
+                continue;
+            }
             $cost = $this->estimator->estimate((string) ($message->content ?? ''), $ratio) + 4; // + role/chatter
             if ($used + $cost > $budget && $chosen !== []) {
                 break; // never drop the newest turn — it was pre-validated to fit
@@ -123,6 +144,11 @@ class ContextBuilder
         }
 
         return "## สิ่งที่รู้เกี่ยวกับผู้ใช้ (อาจล้าสมัย ให้ผู้ใช้แก้ไขได้)\n".implode("\n", $lines);
+    }
+
+    private static function hasContent(?string $content): bool
+    {
+        return $content !== null && trim($content) !== '';
     }
 
     private const MARGIN_SAFE = 1.1; // mirrors TokenEstimator margin for char-budget clipping

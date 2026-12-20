@@ -331,16 +331,19 @@ function snapshotConversation($test): AiConversation
         'summary_up_to_seq' => 0,
     ]);
 
+    $lastUserId = null;
     foreach ([
         [1, 'user', 'ช่วยวางแผน deploy วันศุกร์'],
         [2, 'assistant', 'เริ่มจาก migration ก่อนครับ'],
         [3, 'user', 'ok แล้ว staging ต้องทำไรบ้าง'],
         [4, 'assistant', 'รัน migration แล้ว smoke test ครับ'],
     ] as [$seq, $role, $content]) {
-        AiMessage::create([
+        $row = AiMessage::create([
             'conversation_id' => $conversation->id, 'user_id' => $test->tony->id,
             'seq' => $seq, 'role' => $role, 'content' => $content, 'status' => 'completed',
+            'parent_message_id' => $role === 'assistant' ? $lastUserId : null,
         ]);
+        $lastUserId = $role === 'user' ? $row->id : $lastUserId;
     }
 
     return $conversation;
@@ -385,9 +388,17 @@ test('QA-008 snapshot: full reply request body via GenerateAiReply', function ()
     snapshotMemories($this);
     $conversation = snapshotConversation($this);
 
+    // the send flow writes user+assistant as a pair (FR-AI-003) — the pending
+    // reply must hang off a real question for the history invariant (DEC-108)
+    $question = AiMessage::create([
+        'conversation_id' => $conversation->id, 'user_id' => $this->tony->id,
+        'workspace_id' => $this->ws->id, 'seq' => 5, 'role' => 'user',
+        'content' => 'สวัสดีครับ', 'status' => 'completed',
+    ]);
     $assistant = AiMessage::create([
         'conversation_id' => $conversation->id, 'user_id' => $this->tony->id,
-        'workspace_id' => $this->ws->id, 'seq' => 5, 'role' => 'assistant', 'status' => 'pending',
+        'workspace_id' => $this->ws->id, 'seq' => 6, 'role' => 'assistant', 'status' => 'pending',
+        'parent_message_id' => $question->id,
     ]);
 
     $store = capturingFake(sseResponse('01-basic.sse'));

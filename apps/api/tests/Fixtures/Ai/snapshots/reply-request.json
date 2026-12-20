@@ -20,6 +20,10 @@
         {
             "role": "assistant",
             "content": "รัน migration แล้ว smoke test ครับ"
+        },
+        {
+            "role": "user",
+            "content": "สวัสดีครับ"
         }
     ],
     "stream": true,
