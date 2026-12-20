@@ -85,12 +85,14 @@ export function useChatFileDrop(options: {
     setCount(null);
   };
 
-  // ~400ms without a dragover while the overlay is open → the drag is over
+  // ~1s without a dragover while the overlay is open → the drag is over
   // somewhere the surface never saw (unmount-missed leave, lost dragend).
+  // The spec cadence for a stationary pointer is 350ms ±200ms, so the
+  // threshold must sit above the ~550ms worst case; onDragOver re-arms.
   const startWatchdog = () => {
     if (watchdog.current === null) {
       watchdog.current = window.setInterval(() => {
-        if (lastDragOver.current !== 0 && Date.now() - lastDragOver.current > 400) reset();
+        if (lastDragOver.current !== 0 && Date.now() - lastDragOver.current > 1000) reset();
       }, 150);
     }
   };
@@ -111,10 +113,17 @@ export function useChatFileDrop(options: {
     // Without preventDefault the browser opens the dropped file instead.
     event.preventDefault();
     if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'copy';
-    // Chromium fires dragover roughly every 350ms even for a stationary
-    // pointer, so 400ms of silence means the drag ended where no leave
-    // reached us (watchdog for the strand case).
+    // TC-WEB-DND-015/018 — a dragover after a quiet gap re-arms the session:
+    // a stationary pointer fires dragover only every ~350ms, so the watchdog
+    // (1s) may have reset while the user is still hovering. ??= keeps the
+    // room captured at dragenter; the [roomId] effect handles real room
+    // changes.
+    dragRoom.current ??= roomId;
+    const items = event.dataTransfer?.items;
+    setCount(items !== undefined && items.length > 0 ? items.length : null);
     lastDragOver.current = Date.now();
+    startWatchdog();
+    setActive(true);
   };
 
   const onDragLeave = (event: ReactDragEvent<HTMLElement>) => {
@@ -175,6 +184,7 @@ export function useChatFileDrop(options: {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('blur', onBlur);
       document.removeEventListener('visibilitychange', onVisibility);
+      if (watchdog.current !== null) window.clearInterval(watchdog.current);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps -- reset is stable (closes over setters only)
   }, [surfaceRef]);
