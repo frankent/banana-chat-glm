@@ -18,12 +18,6 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Redis;
 use Illuminate\Support\Str;
 
-/**
- * DEC-109 — GenerateAiReply has $tries=2; a worker killed at the process
- * level (timeout/OOM) never reaches fail(), so the pair stays pending/streaming
- * and the conversation answers 409 forever. The reaper finalizes what the
- * queue lost (TC-AI-128/129).
- */
 beforeEach(function () {
     $this->tony = User::factory()->create();
     $this->ws = Workspace::factory()->create();
@@ -52,7 +46,7 @@ test('TC-AI-128 reaper finalizes a stuck generation and tells the user', functio
     Event::fake([AiEvent::class]);
     $conversation = AiConversation::create(['user_id' => $this->tony->id, 'last_message_at' => now()]);
     $stuck = hangingAssistant($conversation, $this->tony, $this->ws, 1);
-    backdate($stuck, 31); // past ReapStuckAiGenerations::STUCK_AFTER_MINUTES
+    backdate($stuck, ReapStuckAiGenerations::STUCK_AFTER_MINUTES + 1);
     Redis::set("ai:cancel:{$stuck->id}", '1');
 
     (new ReapStuckAiGenerations)->handle();
@@ -63,7 +57,7 @@ test('TC-AI-128 reaper finalizes a stuck generation and tells the user', functio
         ->and($stuck->completed_at)->not->toBeNull()
         ->and(Redis::exists("ai:cancel:{$stuck->id}"))->toBe(0)
         ->and(AiMessage::where('conversation_id', $conversation->id)
-            ->whereIn('status', ['pending', 'streaming'])->count())->toBe(0); // 409 guard cleared
+            ->whereIn('status', ['pending', 'streaming'])->count())->toBe(0);
 
     Event::assertDispatched(AiEvent::class, fn (AiEvent $e) => $e->name === 'ai.message.failed');
 });
@@ -102,7 +96,7 @@ test('TC-AI-129 reaper leaves live generations alone and stays idempotent', func
     Event::fake([AiEvent::class]);
     $liveConv = AiConversation::create(['user_id' => $this->tony->id, 'last_message_at' => now()]);
     $live = hangingAssistant($liveConv, $this->tony, $this->ws, 1);
-    backdate($live, 29); // within the threshold — attempt 2 may still be running
+    backdate($live, ReapStuckAiGenerations::STUCK_AFTER_MINUTES - 1);
 
     (new ReapStuckAiGenerations)->handle();
     (new ReapStuckAiGenerations)->handle();

@@ -47,7 +47,7 @@ Schedule::job(new PurgeRotatedRefreshTokens)->dailyAt('03:20')->onOneServer();
 // NFR-OPS-011 — provider error-rate / first-token p95 alert rules (TASK-INF-014)
 Schedule::command('ai:check-alerts')->everyFiveMinutes()->onOneServer();
 
-// FR-AI-003 / DEC-109 — finalize rows whose worker died without running fail()
+// FR-AI-003 / DEC-109
 Schedule::job(new ReapStuckAiGenerations)->everyFiveMinutes()->onOneServer();
 
 // TASK-BE-041 / FR-KAN-004 — durable reminders, one scheduler owner.

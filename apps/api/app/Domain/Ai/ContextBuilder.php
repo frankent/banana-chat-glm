@@ -15,10 +15,7 @@ use Illuminate\Support\Collection;
  * turns, kept under budget_in = window − max_output − 2% headroom.
  * Pure of network so it is unit-testable.
  *
- * DEC-108 — every user turn shown must be answered or being answered
- * (assistant child pending/streaming, or finished with content), else the
- * model answers stale questions; only the newest row stands alone, since
- * the current generation is answering it (FR-AI-009 parent link).
+ * DEC-108 — a dangling user turn makes the model answer stale questions.
  */
 class ContextBuilder
 {

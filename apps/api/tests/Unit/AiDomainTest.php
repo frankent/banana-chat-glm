@@ -150,10 +150,10 @@ test('TC-AI-126 ContextBuilder omits unanswered user turns from history', functi
     ]);
 
     $q1 = $ask(1, 'ถามคำถามแรก');
-    $answer(2, 'failed', $q1->id); // provider died before any token → question hangs unanswered
+    $answer(2, 'failed', $q1->id);
     $q2 = $ask(3, 'ถามคำถามสอง');
     $answer(4, 'completed', $q2->id, 'ตอบคำถามสอง');
-    $ask(5, 'ถามคำถามล่าสุด'); // being answered now; assistant row still pending
+    $ask(5, 'ถามคำถามล่าสุด');
 
     $messages = app(ContextBuilder::class)->build($conversation, $provider, collect());
     $roles = array_slice(array_column($messages, 'role'), 1);
@@ -170,7 +170,7 @@ test('TC-AI-127 ContextBuilder keeps cancelled-with-content and re-answered turn
     $user = User::factory()->create();
     $provider = makeAiProviderRow();
 
-    // regenerate: the old answer is superseded, the new one pending — question stays
+    // regenerate
     $regen = AiConversation::create(['user_id' => $user->id, 'last_message_at' => now()]);
     $rq = AiMessage::create([
         'conversation_id' => $regen->id, 'user_id' => $user->id, 'seq' => 1,
@@ -191,7 +191,7 @@ test('TC-AI-127 ContextBuilder keeps cancelled-with-content and re-answered turn
     expect(array_column($messages, 'role'))->toBe(['system', 'user'])
         ->and(array_column($messages, 'content'))->toContain('ถามเรื่องที่ต้อง regenerate');
 
-    // cancel before the first token leaves an empty assistant row; cancel mid-stream leaves words
+    // cancelled mid-stream vs cancelled before the first token
     $conv = AiConversation::create(['user_id' => $user->id, 'last_message_at' => now()]);
     $qa = AiMessage::create([
         'conversation_id' => $conv->id, 'user_id' => $user->id, 'seq' => 1,
