@@ -128,6 +128,27 @@ test('08 error card with retry', async ({ page }) => {
   void chat;
 });
 
+test('17 blocked wording hint (fix round)', async ({ page }) => {
+  const chat = await open(page);
+  await page.route('**/api/v1/uploads**', async (route) => {
+    if (route.request().method() === 'POST') {
+      return route.fulfill({ status: 422, json: { error: { code: 'MEDIA_TYPE_BLOCKED', message: 'blocked', request_id: null } } });
+    }
+    return route.fallback();
+  });
+  await drop(page, [{ name: 'rejected.png', type: 'image/png', bytes: await png() }]);
+  const card = cards(page).first();
+  await expect(card).toHaveAttribute('data-status', 'error');
+  const input = page.getByTestId('composer-input');
+  await input.fill('แต่ยังต้องพิมพ์ข้อความ');
+  await input.press('Enter');
+  const hint = page.getByTestId('attach-wait-hint');
+  await expect(hint).toBeVisible();
+  await expect(hint).toContainText('ลบออกหรือลองใหม่');
+  await shot(page, '17-blocked-error-hint.png');
+  void chat;
+});
+
 test('09 invalid drop summary', async ({ page }) => {
   await open(page);
   await drop(page, [

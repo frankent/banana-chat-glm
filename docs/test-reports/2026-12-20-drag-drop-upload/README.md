@@ -143,6 +143,59 @@ the same 7 chat-ui/reactions/profile-popover tests with the same errors. An
 additional 9 failures appeared only in a run that raced a second Playwright
 suite; all pass on a quiet rerun. Neither set touches the drag & drop code.
 
+## Fix round (same day — independent review findings)
+
+An independent review of the diff found that the hook's new `queued` status,
+rejections and i18n-key errors had left three consumers unmigrated. All fixed
+red→green, regression tests first:
+
+1. **Public chat queued-send drop (TC-WEB-DND-045).** The staff and visitor
+   composers' busy check counted `creating|uploading` only, so a queued file
+   slipped past send and the attachment filter silently dropped it. Root fix:
+   the hook now owns the contract — `sendable` = every staged file is `ready`
+   or `processing` — and Composer, BoardPage, NotesPanel and both public-chat
+   pages gate on it. The e2e drives the staff surface with 3 files held in
+   `processing` (slots busy) + 1 queued: send disabled, nothing sent, and
+   after the polls settle all FOUR attachment ids ship.
+2. **Public chat rejections invisible (TC-WEB-DND-046).** Blocked-extension
+   files moved from staged error cards to hook rejections that only Composer
+   rendered. Both public-chat pages now render the rejection summary through
+   their own locale helpers (`en()` staff, `tr()` visitor); NotesPanel and
+   BoardPage fold rejections into their existing error strings. Tested on
+   the staff surface.
+3. **BoardPage rendered the raw i18n key.** `a.error` is an i18n key now; the
+   board maps it through `UPLOAD_ERROR_TEXT` (the board is English-only by
+   design), and the audit found no other raw `.error` renders (Composer maps
+   via `text()`, NotesPanel renders status only). E2E for this one is
+   `test.fixme`: the board edit drawer renders blank under the mocked
+   harness on PRE-feature code too (verified at `71d50fa`) — a separate
+   pre-existing fixture gap, flagged for its own investigation.
+
+Should-fix items, also red→green:
+
+4. **Stranded overlay (TC-WEB-DND-016, 017).** `onDragLeave` resets at once
+   when `relatedTarget` is null or outside the surface, and a watchdog clears
+   the session when `dragover` goes quiet. The watchdog runs at 400ms, not
+   the suggested ~150ms — Chromium fires `dragover` every ~350ms for a
+   stationary pointer, so 150ms would close real stationary drags (recorded
+   in DEC-111).
+5. **waitHint lifecycle (TC-WEB-DND-052, 053).** The hint disarms when the
+   blocker that armed it resolves (a fresh upload no longer shows a stale
+   hint), and a permanent rejection now says remove-or-retry
+   (`chat.dnd.blockedError`, th+en) instead of wait-for-upload.
+6. **Tray-scoped scroll + minors, fixed.** `addFiles` no longer
+   `document.querySelector`-es the tray row (Board/Notes call `addFiles`
+   too) — Composer scrolls its own row ref. Removing a card closes a
+   `MediaViewer` previewing it before the blob URL revokes. `cancelQueued`
+   only tracks ids actually queued (a running id used to leak in the
+   cancelled set; vitest added). Duplicate badges dropped their per-card
+   `role="status"` — the single `aria-live` region aggregates.
+
+Counts after the fix round: chat-core **387 passed** (11 queue tests), DND
+e2e **32 passed** (drag-drop 16, attachment-tray 14, public-chat-dnd 2), and
+the affected regression suites (paste 17, composer-enter 3, translation 17)
+all green — 66 passed in the combined run, `tsc` clean.
+
 ## Staging verification
 
 Frontend-only change → only the SPA image was rebuilt. Rollback images tagged
