@@ -82,7 +82,7 @@ test('TC-WEB-DND-045 public chat: queued files block send and every staged file 
   await expect(chips(page)).toHaveCount(4);
   // three files settle into processing (slot-holding), the fourth stays queued
   await expect.poll(async () => Promise.all([0, 1, 2, 3].map((i) => chipStatus(page, i).textContent())))
-    .toEqual(['processing', 'processing', 'processing', 'queued']);
+    .toEqual(['Processing…', 'Processing…', 'Processing…', 'Queued']);
   const send = page.locator('.bc-pchat-send');
   await expect(send, 'send stays disabled while a file is queued').toBeDisabled();
   await page.getByLabel('Write a reply...').fill('screenshots attached');
@@ -90,9 +90,9 @@ test('TC-WEB-DND-045 public chat: queued files block send and every staged file 
   expect(sent, 'clicking send mid-queue must not drop the queued file').toHaveLength(0);
 
   settlePolls();
-  await expect(chipStatus(page, 0)).toHaveText('ready', { timeout: 15_000 });
+  await expect(chipStatus(page, 0)).toHaveText('Ready to send', { timeout: 15_000 });
   await expect.poll(async () => Promise.all([0, 1, 2, 3].map((i) => chipStatus(page, i).textContent())))
-    .toEqual(['ready', 'ready', 'ready', 'ready']);
+    .toEqual(['Ready to send', 'Ready to send', 'Ready to send', 'Ready to send']);
   await expect(send).toBeEnabled();
   await send.click();
 
@@ -126,9 +126,9 @@ test('TC-WEB-DND-047 staff composer: a failed file shows readable error text, no
   const chip = page.locator('.bc-pchat-staged span').first();
   await expect(chip).toHaveCount(1);
   const text = await chip.textContent();
-  expect(text).toContain('This file type is blocked');
-  expect(text).toContain('remove it');
-  expect(text, 'the raw status word must not be the only signal').not.toBe('error');
+  expect(text).toContain('this file type is blocked');
+  expect(text).toContain('remove it with');
+  expect(text, 'the raw status word must not be the only signal').not.toMatch(/^error$/);
 
   await expect(page.locator('.bc-pchat-send')).toBeDisabled();
 });
@@ -140,7 +140,7 @@ test('TC-WEB-DND-048 visitor composer: a failed file shows readable error text, 
   await page.route(`**/api/v1/public-chat/${VISITOR_CODE}**`, async (route) => {
     const path = new URL(route.request().url()).pathname.replace(`/api/v1/public-chat/${VISITOR_CODE}`, '');
     if (path === '' || path === '/') {
-      return route.fulfill({ json: { data: { room: { id: VISITOR_CODE, customer_name: 'Friday planning', provider_name: 'Banana Studio', status_public: 'open', locale: 'en', created_at: null, expires_at: '2026-12-02T09:00:00Z', last_seq: 1 }, viewer: { kind: 'guest', display_name: 'Mali', guest_id: 'g-mali' }, feature_enabled: true, can_send: true, closed_reason: null, requires_password: false, has_meeting: false } } });
+      return route.fulfill({ json: { data: { room: { id: VISITOR_CODE, customer_name: 'Friday planning', provider_name: 'Banana Studio', status_public: 'open', locale: 'en', created_at: null, expires_at: '2099-01-01T00:00:00Z', last_seq: 1 }, viewer: { kind: 'guest', display_name: 'Mali', guest_id: 'g-mali' }, feature_enabled: true, can_send: true, closed_reason: null, requires_password: false, has_meeting: false } } });
     }
     if (path === '/messages') return route.fulfill({ json: { data: { last_seq: 1, messages: [] } } });
     if (path === '/uploads' && route.request().method() === 'POST') {
@@ -156,9 +156,9 @@ test('TC-WEB-DND-048 visitor composer: a failed file shows readable error text, 
   const chip = page.locator('.pc-staged span').first();
   await expect(chip).toHaveCount(1);
   const text = await chip.textContent();
-  expect(text).toContain('This file type is blocked');
-  expect(text).toContain('remove it');
-  expect(text, 'the raw status word must not be the only signal').not.toBe('error');
+  expect(text).toContain('this file type is blocked');
+  expect(text).toContain('remove it with');
+  expect(text, 'the raw status word must not be the only signal').not.toMatch(/^error$/);
 
   await expect(page.locator('.pc-composer-box button').last()).toBeDisabled();
 });

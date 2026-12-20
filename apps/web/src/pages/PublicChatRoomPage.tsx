@@ -191,6 +191,17 @@ function AgentRoom({ roomId }: { roomId: string }) {
     void pchat.agentTyping(slug, roomId, true).catch(() => {});
   }, [slug, roomId]);
 
+  // FR-WEB-DND — a staged file's chip says WHY send is blocked: the mapped
+  // error text (with remove-or-retry guidance) for failures, a readable
+  // status otherwise — never the raw status word.
+  const stagedChipText = (staged: { status: 'queued' | 'creating' | 'uploading' | 'processing' | 'ready' | 'error'; error: string | null; filename: string }): string => {
+    if (staged.status === 'error') {
+      const reason = en(staged.error ?? 'chat.attach.uploadFailed').replace('{name}', staged.filename);
+      return `${reason} — ${en('chat.dnd.blockedError')}`;
+    }
+    return en(`chat.attach.status.${staged.status}`);
+  };
+
   const send = useMutation({
     mutationFn: async () => {
       const attachmentIds = uploader.staged.filter((s) => s.attachmentId !== null && s.status !== 'error').map((s) => s.attachmentId as string);
@@ -407,7 +418,7 @@ function AgentRoom({ roomId }: { roomId: string }) {
               <span key={staged.localId}>
                 <Icon name="paperclip" size={14} />
                 {staged.filename}
-                <small>{staged.status}</small>
+                <small>{stagedChipText(staged)}</small>
                 <button type="button" onClick={() => uploader.remove(staged.localId)} aria-label={`Remove ${staged.filename}`}>
                   ×
                 </button>

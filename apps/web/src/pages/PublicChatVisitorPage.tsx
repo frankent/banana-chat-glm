@@ -504,6 +504,17 @@ function Conversation({
   );
   const uploader = useUploader('', driver);
 
+  // FR-WEB-DND — the visitor chip says WHY send is blocked, in the room's
+  // locale: mapped error text plus remove-or-retry guidance for failures,
+  // a readable status otherwise — never the raw status word.
+  const stagedChipText = (staged: { status: 'queued' | 'creating' | 'uploading' | 'processing' | 'ready' | 'error'; error: string | null; filename: string }): string => {
+    if (staged.status === 'error') {
+      const reason = tr(staged.error ?? 'chat.attach.uploadFailed').replace('{name}', staged.filename);
+      return `${reason} — ${tr('chat.dnd.blockedError')}`;
+    }
+    return tr(`chat.attach.status.${staged.status}`);
+  };
+
   const typingSent = useRef(0);
   function pingTyping() {
     const now = Date.now();
@@ -638,7 +649,7 @@ function Conversation({
                 <span key={staged.localId}>
                   <Icon name="paperclip" size={14} />
                   {staged.filename}
-                  <small>{staged.status}</small>
+                  <small>{stagedChipText(staged)}</small>
                   <button
                     type="button"
                     className="pc-button pc-icon-button"
