@@ -14,7 +14,7 @@ export function NotesPanel({roomId, slug, me, canModerate, onClose}: {roomId:str
   const [editing, setEditing] = useState<string | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
-  const {staged, rejections, sendable, addFiles, remove, clear} = useUploader(slug);
+  const {staged, rejections, sendable, addFiles, remove, clear, dismissRejections} = useUploader(slug);
   const rejectionText = rejections.length > 0
     ? `${rejections.length} file(s) could not be attached — ` + rejections.map((r) => `${r.name} (${r.reason === 'folder' ? 'folders are not supported' : 'this file type is blocked'})`).join(', ')
     : '';
@@ -24,13 +24,13 @@ export function NotesPanel({roomId, slug, me, canModerate, onClose}: {roomId:str
     try {
       if (editing) await endpoints.updateNote(roomId, slug, editing, body);
       else await endpoints.createNote(roomId, slug, body, staged.map(a => a.attachmentId!));
-      setBody(''); setEditing(null); clear(); await refresh();
+      setBody(''); setEditing(null); clear(); dismissRejections(); await refresh();
     } catch(e) {setError(e instanceof Error ? e.message : 'Unable to save note');} finally {setBusy(false);}
   }
   return <aside className="bc-notes" aria-label="Room notes"><header><div><strong>Notes</strong><small>A shared notebook for this room</small></div><button onClick={onClose} aria-label="Close notes">✕</button></header>
     <div className="bc-note-compose"><textarea aria-label="Note text" placeholder="Write a note… Markdown and links supported" value={body} maxLength={20000} onChange={e => setBody(e.target.value)} />
-      {!editing && <label className="bc-note-upload">Attach image / video / file<input type="file" multiple aria-label="Note attachments" onChange={e => {if(e.target.files) void addFiles(Array.from(e.target.files)); e.target.value='';}} /></label>}
-      {staged.map(a => <div key={a.localId}>{a.filename} · {a.status}<button aria-label={`Remove ${a.filename}`} onClick={() => remove(a.localId)}>✕</button></div>)}
+      {!editing && <label className="bc-note-upload">Attach image / video / file<input type="file" multiple aria-label="Note attachments" onChange={e => {if(e.target.files) void addFiles(Array.from(e.target.files)); dismissRejections(); e.target.value='';}} /></label>}
+      {staged.map(a => <div key={a.localId}>{a.filename} · {a.status}<button aria-label={`Remove ${a.filename}`} onClick={() => {remove(a.localId); dismissRejections();}}>✕</button></div>)}
       {(error || rejectionText || query.error) && <p role="alert">{error || rejectionText || query.error?.message}</p>}
       <div><button className="bc-primary" disabled={busy || (!body.trim() && !staged.length && !editing) || !sendable} onClick={() => void save()}>{editing ? 'Save changes' : 'Create note'}</button>{editing && <button onClick={() => {setEditing(null);setBody('');}}>Cancel</button>}</div>
     </div>
