@@ -256,6 +256,24 @@ test('TC-WEB-DND-018 after a long quiet gap the next dragover re-arms and the dr
   expect(chat.uploadRequests.map((r) => r.filename)).toEqual(['late.png']);
 });
 
+test('TC-WEB-DND-021 a null-relatedTarget leave defers the reset (Safari crossings)', async ({ page }) => {
+  await open(page);
+  await dragEvent(page, 'dragenter');
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'x.png', { type: 'image/png' }));
+    const pane = document.querySelector('.bc-conversation-pane')!;
+    const event = new DragEvent('dragleave', { bubbles: true, cancelable: true, dataTransfer: data });
+    Object.defineProperty(event, 'relatedTarget', { value: null });
+    pane.dispatchEvent(event);
+  });
+  // Safari reports relatedTarget === null on EVERY intra-surface crossing;
+  // the reset must wait a beat for the crossing dragenter/dragover.
+  await page.waitForTimeout(20);
+  await expect(overlayEl(page), 'still open during the deferral window').toBeVisible();
+  await expect(overlayEl(page), 'and gone once nothing re-enters').toHaveCount(0, { timeout: 2_000 });
+});
+
 test('TC-WEB-DND-012 the overlay never intercepts the pointer', async ({ page }) => {
   await open(page);
   await dragEvent(page, 'dragenter');
