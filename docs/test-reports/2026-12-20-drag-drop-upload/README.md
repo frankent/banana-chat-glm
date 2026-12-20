@@ -234,6 +234,27 @@ Counts after round 2: chat-core **387 passed**, drag-drop **18 passed**
 composer-enter 3, translation 17) green — 66+ passed across the affected
 suites, `tsc` clean.
 
+### Round-2 redeploy
+
+```text
+$ git merge --ff-only origin/main   # 5b15339..a3cda0e
+$ git rev-parse --short HEAD
+a3cda0e
+$ ./dc build nginx && ./dc up -d --no-deps --no-build --wait nginx
+ banana-chat-prod-nginx  Built
+ Container banana-chat-prod-nginx-1  Healthy
+$ curl -sS https://chat.cloudnds.com/api/v1/health
+{"status":"healthy","checks":{...,"queue":"ok (lag=0)"},"checked_at":"2026-12-20T..."}
+$ ./dc exec -T worker php artisan horizon:status
+   INFO  Horizon is running.
+$ BUNDLE=$(curl -sS https://chat.cloudnds.com/ | grep -o 'assets/index-[^"]*\.js' | head -1)
+  # assets/index-DkhVlEqf.js — markers: chat.dnd.blockedError (3),
+  # pchat-reject-summary (1), "A file failed to upload" (1), "Queued" (5)
+```
+
+Rollback tags for round 2:
+`banana-chat-rollback-{nginx,api,worker,scheduler}:a3cda0e-prev-dndr2`.
+
 ## Staging verification
 
 Frontend-only change → only the SPA image was rebuilt. Rollback images tagged
