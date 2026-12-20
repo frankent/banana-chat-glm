@@ -230,6 +230,32 @@ test('TC-WEB-DND-017 a leave with an outside relatedTarget resets immediately', 
   await expect(overlayEl(page), 'the drag visibly left the surface via body — depth 1 must not strand it').toHaveCount(0);
 });
 
+test('TC-WEB-DND-015 a stationary hover before release still drops (watchdog does not eat the gap)', async ({ page }) => {
+  const chat = await open(page);
+  const png = await readPng();
+  await dragEvent(page, 'dragenter');
+  // a stationary pointer produces no dragover for 500-600ms; the session must survive the gap
+  await page.waitForTimeout(600);
+  await dragEvent(page, 'dragover');
+  await expect(overlayEl(page), 'a dragover after a quiet gap re-arms the session').toBeVisible();
+  await dropFiles(page, [{ name: 'stationary.png', type: 'image/png', bytes: png }]);
+  await expect(cards(page)).toHaveCount(1);
+  await expect(cards(page).first()).toHaveAttribute('data-status', 'ready');
+  expect(chat.uploadRequests.map((r) => r.filename)).toEqual(['stationary.png']);
+});
+
+test('TC-WEB-DND-018 after a long quiet gap the next dragover re-arms and the drop lands', async ({ page }) => {
+  const chat = await open(page);
+  const png = await readPng();
+  await dragEvent(page, 'dragenter');
+  await page.waitForTimeout(1100); // watchdog may reset; the next dragover must re-arm
+  await dragEvent(page, 'dragover');
+  await expect(overlayEl(page)).toBeVisible();
+  await dropFiles(page, [{ name: 'late.png', type: 'image/png', bytes: png }]);
+  await expect(cards(page)).toHaveCount(1);
+  expect(chat.uploadRequests.map((r) => r.filename)).toEqual(['late.png']);
+});
+
 test('TC-WEB-DND-012 the overlay never intercepts the pointer', async ({ page }) => {
   await open(page);
   await dragEvent(page, 'dragenter');
