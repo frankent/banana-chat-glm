@@ -70,12 +70,29 @@ export function useChatFileDrop(options: {
   const [count, setCount] = useState<number | null>(null);
   const depth = useRef(0);
   const dragRoom = useRef<string | null>(null);
+  const lastDragOver = useRef(0);
+  const watchdog = useRef<number | null>(null);
 
   const reset = () => {
     depth.current = 0;
     dragRoom.current = null;
+    lastDragOver.current = 0;
+    if (watchdog.current !== null) {
+      window.clearInterval(watchdog.current);
+      watchdog.current = null;
+    }
     setActive(false);
     setCount(null);
+  };
+
+  // ~400ms without a dragover while the overlay is open → the drag is over
+  // somewhere the surface never saw (unmount-missed leave, lost dragend).
+  const startWatchdog = () => {
+    if (watchdog.current === null) {
+      watchdog.current = window.setInterval(() => {
+        if (lastDragOver.current !== 0 && Date.now() - lastDragOver.current > 400) reset();
+      }, 150);
+    }
   };
 
   const onDragEnter = (event: ReactDragEvent<HTMLElement>) => {
@@ -84,6 +101,8 @@ export function useChatFileDrop(options: {
     dragRoom.current ??= roomId;
     const items = event.dataTransfer?.items;
     setCount(items !== undefined && items.length > 0 ? items.length : null);
+    lastDragOver.current = Date.now();
+    startWatchdog();
     setActive(true);
   };
 
@@ -92,12 +111,24 @@ export function useChatFileDrop(options: {
     // Without preventDefault the browser opens the dropped file instead.
     event.preventDefault();
     if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'copy';
+    // Chromium fires dragover roughly every 350ms even for a stationary
+    // pointer, so 400ms of silence means the drag ended where no leave
+    // reached us (watchdog for the strand case).
+    lastDragOver.current = Date.now();
   };
 
   const onDragLeave = (event: ReactDragEvent<HTMLElement>) => {
     if (!carriesFiles(event)) return;
-    depth.current -= 1;
-    if (depth.current <= 0) reset();
+    // A leave whose relatedTarget is gone or outside the surface means the
+    // drag ended somewhere we cannot see (the entered element unmounted, or
+    // the pointer left the window) — depth counting would strand the overlay.
+    const related = event.relatedTarget as Node | null;
+    if (related !== null && surfaceRef.current !== null && surfaceRef.current.contains(related)) {
+      depth.current -= 1;
+      if (depth.current <= 0) reset();
+      return;
+    }
+    reset();
   };
 
   const onDrop = (event: ReactDragEvent<HTMLElement>) => {

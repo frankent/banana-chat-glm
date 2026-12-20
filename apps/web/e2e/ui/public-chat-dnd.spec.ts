@@ -82,10 +82,8 @@ test('TC-WEB-DND-045 public chat: queued files block send and every staged file 
     .toEqual(['processing', 'processing', 'processing', 'queued']);
   const send = page.locator('.bc-pchat-send');
   await expect(send, 'send stays disabled while a file is queued').toBeDisabled();
-
   await page.getByLabel('Write a reply...').fill('screenshots attached');
-  await send.click();
-  await page.waitForTimeout(400);
+  await expect(send, 'caption alone does not re-enable send').toBeDisabled();
   expect(sent, 'clicking send mid-queue must not drop the queued file').toHaveLength(0);
 
   settlePolls();

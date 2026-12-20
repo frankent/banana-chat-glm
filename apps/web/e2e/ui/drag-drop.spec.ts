@@ -82,10 +82,28 @@ test('TC-WEB-DND-002 the overlay hides when the drag leaves the surface', async 
 test('TC-WEB-DND-003 crossing bubbles never flickers the overlay (depth counter)', async ({ page }) => {
   await open(page);
   await dragEvent(page, 'dragenter');
+  await dragEvent(page, 'dragover'); // real drags keep dragover alive — feeds the watchdog
   await dragEvent(page, 'dragenter'); // a second dragenter pair from crossing a child
-  await dragEvent(page, 'dragleave');
+  await dragEvent(page, 'dragover');
+  // an intra-surface leave carries relatedTarget (the element being entered)
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'x.png', { type: 'image/png' }));
+    const pane = document.querySelector('.bc-conversation-pane')!;
+    const event = new DragEvent('dragleave', { bubbles: true, cancelable: true, dataTransfer: data });
+    Object.defineProperty(event, 'relatedTarget', { value: pane });
+    pane.dispatchEvent(event);
+  });
   await expect(overlayEl(page), 'one leave must not close a two-level drag').toBeVisible();
-  await dragEvent(page, 'dragleave');
+  await dragEvent(page, 'dragover');
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'x.png', { type: 'image/png' }));
+    const pane = document.querySelector('.bc-conversation-pane')!;
+    const event = new DragEvent('dragleave', { bubbles: true, cancelable: true, dataTransfer: data });
+    Object.defineProperty(event, 'relatedTarget', { value: pane });
+    pane.dispatchEvent(event);
+  });
   await expect(overlayEl(page)).toHaveCount(0);
 });
 
