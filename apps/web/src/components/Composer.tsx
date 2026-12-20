@@ -51,6 +51,7 @@ export function Composer({ roomId, workspaceId, slug, senderId, members = [], re
   const [body, setBody] = useState('');
   const submitting = useRef(false);
   const [sendError, setSendError] = useState<string | null>(null);
+  const [waitHint, setWaitHint] = useState(false);
   const [mentionQuery, setMentionQuery] = useState<string | null>(null);
   const [mentionIndex, setMentionIndex] = useState(0);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -94,17 +95,20 @@ export function Composer({ roomId, workspaceId, slug, senderId, members = [], re
     textareaRef.current?.focus();
   }, [draftKey]);
 
-  const sendable = staged.some((s) => s.status === 'ready' || s.status === 'processing')
-    && staged.every((s) => s.status !== 'creating' && s.status !== 'uploading' && s.status !== 'error');
-
-  const canSend = body.trim() !== '' || sendable;
+  // TC-WEB-DND-051 — one condition gates the send button, Enter and send():
+  // a message goes out only when it has content AND every staged attachment
+  // has finished (ready, or processing past the poll window). Sending with
+  // queued/uploading/failed attachments would silently drop them at the
+  // filter below — partial attachment loss.
+  const canSendNow = () =>
+    (body.trim() !== '' || staged.length > 0)
+    && staged.every((s) => s.status === 'ready' || s.status === 'processing')
+    && !submitting.current;
+  const canSend = canSendNow();
 
   const send = async () => {
-    if (submitting.current) return;
+    if (!canSendNow()) return;
     const trimmed = body.trim() === '' ? null : body;
-    if (trimmed === null && !sendable) {
-      return;
-    }
     const attachments = staged.filter(s => s.status === 'ready' || s.status === 'processing').map(s => ({
       local_path: '', attachment_id: s.attachmentId!, kind: s.kind,
       mime_type: 'application/octet-stream', original_name: s.filename, size_bytes: s.size,
@@ -165,6 +169,12 @@ export function Composer({ roomId, workspaceId, slug, senderId, members = [], re
     const sendsNow = enterSends ? !event.shiftKey : event.ctrlKey || event.metaKey;
     if (sendsNow) {
       event.preventDefault();
+      if (!canSendNow()) {
+        // TC-WEB-DND-051 — blocked by an in-flight upload: show the hint and
+        // stop. The message is never sent automatically later.
+        if (staged.some((s) => s.status !== 'ready' && s.status !== 'processing')) setWaitHint(true);
+        return;
+      }
       void send();
     }
   };
@@ -220,6 +230,7 @@ export function Composer({ roomId, workspaceId, slug, senderId, members = [], re
     <div className="bc-composer relative" onPaste={onPaste}>
       {reply && <div className="bc-reply-compose"><span><strong>Reply to {reply.sender?.display_name ?? 'message'}</strong><small>{reply.body ?? reply.attachments[0]?.original_name}</small></span><button aria-label="Cancel reply" onClick={onReplyClear}>✕</button></div>}
       {sendError && <p role="alert" className="text-sm text-red-600">{sendError}</p>}
+      {waitHint && staged.some((s) => s.status !== 'ready' && s.status !== 'processing') && <p className="bc-attach-wait-hint" role="status" data-testid="attach-wait-hint">{text('chat.dnd.waitUpload')}</p>}
       {staged.length > 0 && (
         <div className="mb-2 flex flex-wrap gap-2" data-testid="composer-attachments">
           {staged.map((s) => (
