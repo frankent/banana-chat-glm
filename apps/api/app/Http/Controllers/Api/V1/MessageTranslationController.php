@@ -84,7 +84,7 @@ class MessageTranslationController extends Controller
         }
 
         try {
-            $result = $this->translator->translate($message, $targetLanguage);
+            $result = $this->translator->translate($user->id, $message, $targetLanguage);
             $breaker->recordSuccess();
         } catch (LockTimeoutException) {
             throw ApiException::translationInProgress();

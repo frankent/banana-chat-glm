@@ -60,9 +60,9 @@ class MessageTranslator
      *
      * @return array{translated_text: string, tokens_in: int, tokens_out: int, deduped: bool}
      */
-    public function translate(Message $message, string $targetLanguage): array
+    public function translate(string $userId, Message $message, string $targetLanguage): array
     {
-        $memoKey = 'tr:'.sha1("{$message->id}:{$targetLanguage}");
+        $memoKey = 'tr:'.sha1("{$userId}:{$message->id}:{$targetLanguage}");
 
         $memo = Cache::get($memoKey);
         if (is_array($memo)) {
