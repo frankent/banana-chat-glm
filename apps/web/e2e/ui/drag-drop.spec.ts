@@ -187,6 +187,31 @@ test('TC-WEB-DND-011 Escape resets a half-open drag session', async ({ page }) =
   await expect(overlayEl(page)).toHaveCount(0);
 });
 
+test('TC-WEB-DND-016 a drag whose leave never arrives cannot strand the overlay (watchdog)', async ({ page }) => {
+  await open(page);
+  // dragenter with no follow-up dragover: the element that received it
+  // unmounted mid-drag (new message, typing indicator) — the stranded overlay
+  // must clear itself instead of sticking until the next real drag.
+  await dragEvent(page, 'dragenter');
+  await expect(overlayEl(page)).toBeVisible();
+  await expect(overlayEl(page)).toHaveCount(0, { timeout: 2_000 });
+});
+
+test('TC-WEB-DND-017 a leave with an outside relatedTarget resets immediately', async ({ page }) => {
+  await open(page);
+  await dragEvent(page, 'dragenter'); // surface: depth 1
+  await dragEvent(page, 'dragenter'); // child bubble: depth 2
+  await page.evaluate(() => {
+    const data = new DataTransfer();
+    data.items.add(new File([new Uint8Array([137, 80, 78, 71])], 'x.png', { type: 'image/png' }));
+    const child = document.querySelector('[data-seq="40"] .bc-message-bubble')!;
+    const event = new DragEvent('dragleave', { bubbles: true, cancelable: true, dataTransfer: data });
+    Object.defineProperty(event, 'relatedTarget', { value: document.body });
+    child.dispatchEvent(event);
+  });
+  await expect(overlayEl(page), 'the drag visibly left the surface via body — depth 1 must not strand it').toHaveCount(0);
+});
+
 test('TC-WEB-DND-012 the overlay never intercepts the pointer', async ({ page }) => {
   await open(page);
   await dragEvent(page, 'dragenter');
