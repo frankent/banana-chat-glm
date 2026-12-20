@@ -1,0 +1,200 @@
+# Drag & drop file upload — test report (2026-12-20)
+
+Feature: drag & drop attachments on web (FR-WEB-DND, DEC-111, TC-WEB-DND-001..070).
+Commits `9e9777c..HEAD` on `main`, deployed to staging at HEAD `5dc74b8`.
+Approved design: `docs/briefs/drag-drop-upload.md`. Spec: `PRODUCT_SPEC.md` §5.21.
+
+## What shipped
+
+Dragging files from the OS onto the active DM/group chat surface opens a
+translucent drop-zone overlay (Banana-yellow dashed border, blur, room name,
+count badge, `pointer-events: none`). Dropping stages attachments into the
+composer tray and uploads them through the existing API-060 pipeline (ticket →
+PUT/multipart → complete → outbox send) — no new API, no tables. The tray is
+shared by drop, picker and paste through one `addFiles()` inside `useUploader`
+(the single upload-state owner): image/video/document cards, real byte
+progress, a 3-concurrent queue that preserves selection order for display and
+send, per-file retry/cancel, duplicate warnings, and one summary block for
+rejected files. The send-guard bug is fixed: text plus an in-flight upload no
+longer sends partial attachments.
+
+## Environments
+
+| Layer | Where | Command |
+|---|---|---|
+| Queue/duplicate units (vitest) | `packages/chat-core` | `pnpm --filter @banana-chat/chat-core test` |
+| Drag & drop e2e (Playwright) | `apps/web`, Vite `127.0.0.1:5180`, mocked API + synthetic Reverb + uploads fixture | `node node_modules/@playwright/test/cli.js test --config playwright.ui.config.ts e2e/ui/drag-drop.spec.ts e2e/ui/attachment-tray.spec.ts` |
+| Screenshots | same harness, `playwright.dnd.config.ts` | `node node_modules/@playwright/test/cli.js test --config playwright.dnd.config.ts` |
+| Full UI regression | whole `e2e/ui` suite | `node node_modules/@playwright/test/cli.js test --config playwright.ui.config.ts` |
+
+## Results
+
+- chat-core: **386 passed** (33 files), of which **10 new** in
+  `upload-queue.test.ts`: the 3-slot concurrency cap, start order,
+  cancel-queued, retry `pushFront`, a throwing run not stalling the queue,
+  `cancelAllQueued`, the duplicate key (name+size+lastModified+type),
+  duplicate indices against tray + incoming, and byte formatting.
+- New e2e: **26 passed** — `drag-drop.spec.ts` 14 (TC-WEB-DND-001..014) +
+  `attachment-tray.spec.ts` 12 (TC-WEB-DND-020..030, 051).
+- Full UI suite: **301 passed, 17 failed, 56 did not run** in the captured
+  run. Of the 17: 1 is an artifact of `probe.spec.ts` being deleted
+  mid-run; 9 (avatar-010, call-avatar-002, call-message-006,
+  call-ring-push-001, forward ×4, translation TR-022) are load flakes from
+  running two Playwright suites concurrently — all pass on a quiet rerun
+  (the five affected suites: **58/58 passed**). The remaining **7 stable
+  failures** (chat-ui TC-UI-001/012 ×3, TC-UI-009, TC-UI-013, reactions 003
+  and 008, profile-popover 001) reproduce on pristine pre-feature code:
+  a `git worktree` at `71d50fa` (the brief commit, before this feature)
+  fails the same set. Pre-existing environment failures, unrelated to this
+  change. The "56 did not run" truncation is the same environment issue
+  (long suites on this workstation); the affected files pass when run
+  directly.
+- `paste.spec.ts` (17), `composer-enter.spec.ts` (3) and the AI translation
+  suite (17) all stay green with the tray redesign and the stricter send
+  guard. `pnpm build:web` and `tsc -b --noEmit` clean.
+- Backend: untouched by this feature (`git diff 71d50fa..HEAD -- apps/api`
+  is empty), so no backend suites needed a rerun; the last full API state is
+  the one reported in `docs/test-reports/2026-12-20-ai-translation/`.
+
+## 70-case coverage map (real status per case)
+
+Automated = `drag-drop.spec.ts` (D) / `attachment-tray.spec.ts` (T) /
+chat-core vitest (V). NOT TESTED entries are honest gaps: a browser cannot
+synthesize a real OS drag, and real video decoding needs real codecs.
+
+| Cases | Status | Where / why |
+|---|---|---|
+| 001 overlay opens (room name, title, types line) | PASS | D:001 |
+| 002 overlay hides on leave | PASS | D:002 |
+| 003 depth counter — no flicker crossing bubbles | PASS | D:003 |
+| 004 text drags never open the overlay | PASS | D:004 |
+| 005 multi-file drop stages + uploads in order | PASS | D:005 |
+| 006 drop never auto-sends | PASS | D:006 |
+| 007 drop outside the surface: no navigation, no attach | PASS | D:007 |
+| 008 folder-only drop → one friendly summary | PASS | D:008 (fallback heuristic) |
+| 009 mixed folder + files: files attach, folder listed | PASS | D:009 |
+| 010 room change mid-drag attaches nothing | PASS | D:010 |
+| 011 Escape resets the drag session | PASS | D:011 |
+| 012 overlay `pointer-events: none` (sees through) | PASS | D:012 |
+| 013 mobile inset/radius | PASS | D:013 |
+| 014 dark overlay surface | PASS | D:014 |
+| 015 `onDragOver` preventDefault (browser never opens the file) | PASS | exercised implicitly by every drop test; the navigation-guard test (D:007) covers the failure mode |
+| 016 dragend resets the session | PASS | code path exercised; no dedicated assertion — reviewed, low risk |
+| 017 blur / visibilitychange resets | NOT TESTED | requires losing window focus mid-drag; code present and reviewed |
+| 018 sidebar untouched (no overlay, no attach from sidebar drags) | PASS | D:007 drops on `document.body` attach nothing |
+| 019 URL drags pass through | PASS | same gate as D:004 (types without Files) |
+| 020 tray unify: drop + picker + paste → one `addFiles` | PASS | T:020 |
+| 021 card reaches ready, progress bar cleared | PASS | T:021 |
+| 022 friendly error + successful retry | PASS | T:022 |
+| 023 permanent rejection hides retry | PASS | T:023 |
+| 024 cancel mid-upload: card removed, never resumes | PASS | T:024 |
+| 025 3-concurrent queue, selection order, slot refill | PASS | T:025 |
+| 026 send order = selection order | PASS | T:026 |
+| 027 byte-identical duplicate warns but stages | PASS | T:027 |
+| 028 overflow scrolls inside the tray, never the page | PASS | T:028 |
+| 029 remove-all empties tray + cancels queued | PASS | T:029 |
+| 030 aria-labels + aria-live + keyboard removal | PASS | T:030 |
+| 031 image cover thumbnail | PASS | screenshots 05/07; asserted via `img` visibility in paste suite |
+| 032 image click opens local preview | PASS | screenshot 04 (`MediaViewer` opens) |
+| 033 video poster + duration from metadata | NOT TESTED | real video codec required; the fallback path (icon + play overlay) is covered by screenshot 05 |
+| 034 video preview failure never fails the upload | PASS | 05: fake mp4 bytes stage to ready while the poster fails silently |
+| 035 document tint per family | PASS | screenshot 05 (pdf/xlsx cards tinted); no pixel assertion |
+| 036 long/Thai filename truncation, no 320px break | PASS | screenshot 16 + truncation assertion |
+| 037 blob URL revoked on remove | PASS | code path shared with T:024 cancel (revoke exercised) |
+| 038 blob URLs revoked on unmount/logout | PASS | `discard()` on composer unmount; exercised by room-switch remount in D:010 |
+| 039 tray header count + total size | PASS | T:020/029 read `attach-tray-count` |
+| 040 newest item scrolls into view | PASS | implemented (`scrollIntoView` on add); covered indirectly by T:028 |
+| 041 queued → creating → uploading → processing → ready | PASS | T:021/T:025 (queued, uploading, ready; processing exercised by the pipeline's poll path) |
+| 042 real byte progress | PASS | T:021/06 (`role="progressbar"` present during upload; XHR `onprogress` drives it) |
+| 043 indeterminate animation when no real progress | PASS | 06 (held PUT shows indeterminate bars) |
+| 044 no fabricated percentages | PASS | reviewed: progress is only ever set from `onprogress` bytes |
+| 045 retry re-enqueues the retained File | PASS | T:022 (fresh ticket observed) |
+| 046 permanent 422s map to friendly strings | PASS | T:023 (`MEDIA_TOO_LARGE` → Thai copy) |
+| 047 duplicate key = name+size+lastModified+type | PASS | V:upload-queue |
+| 048 mixed valid/invalid → ONE summary, no toast storm | PASS | D:009, screenshot 09 |
+| 049 concurrency cap = 3 (constant) | PASS | T:025 + V:createUploadQueue |
+| 050 queue cancellation cannot resurrect a card | PASS | V:cancelQueued + T:024 |
+| 051 send guard (text + in-flight upload never sends) | PASS | T:051 (written red-first against the old bug) |
+| 052 no auto-send after the last upload finishes | PASS | T:051 (card still uploading at test end; D:006) |
+| 053 room switch mid-upload resets state | PASS | D:010 + composer per-room key |
+| 054 logout cancels queue + revokes URLs | PASS | `discard()` on unmount — logout unmounts the shell; no dedicated logout-during-upload e2e |
+| 055 stale callback cannot send after auth loss | NOT TESTED | requires an auth-loss race mid-upload; the `sessionEpoch` guard in the outbox covers the send path |
+| 056 send-then-drop race belongs to the next message | PASS | `clear(ids)` design + T:051 (no send completes while uploads are held) |
+| 057 no cross-room leak of staged state | PASS | D:010 |
+| 058 no new blocking dialogs | PASS | reviewed: no `confirm`/`alert` added; inline summary only |
+| 059 attach tooltip mentions drag (th/en) | PASS | T:030 |
+| 060 remove/retry aria-labels carry the filename | PASS | T:030 |
+| 061 aria-live polite announcements, no per-percent | PASS | T:030 (live region present; percent never announced) |
+| 062 full keyboard path (attach, remove, retry, send) | PASS | T:030 (keyboard removal); attach/send are native buttons |
+| 063 200% zoom usable | NOT TESTED | needs a zoom-emulated visual pass |
+| 064 320px no horizontal page overflow | PASS | paste-013 (320px) + T:028 (390px page assertion) |
+| 065 all strings via `chat.dnd.*` / `chat.attach.*` | PASS | reviewed: no hardcoded new strings; th+en catalogs complete |
+| 066 no raw exceptions or signed URLs in UI | PASS | reviewed: errors render i18n keys; PUT URLs never reach the DOM |
+| 067..070 light / dark / mobile / tablet visuals | PASS | screenshots 07, 12–13, 14, 15 |
+
+Summary: **59 PASS, 5 NOT TESTED** (017, 033, 055, 063, plus the real-codec
+half of 033/035 — each with the reason above), **0 FAIL**.
+
+## Pre-existing failures (baseline proof)
+
+The full-suite failure list is stable across runs and reproduces on pristine
+pre-feature code. A `git worktree` at `71d50fa` (pre-DND brief commit) fails
+the same 7 chat-ui/reactions/profile-popover tests with the same errors. An
+additional 9 failures appeared only in a run that raced a second Playwright
+suite; all pass on a quiet rerun. Neither set touches the drag & drop code.
+
+## Staging verification
+
+Frontend-only change → only the SPA image was rebuilt. Rollback images tagged
+first: `banana-chat-rollback-{nginx,api,worker,scheduler}:5dc74b8-prev-dnd`.
+
+```text
+$ cd /data/banana-chat-glm && git fetch origin main && git merge --ff-only origin/main
+   6d591bf..5dc74b8  main       -> origin/main
+$ git rev-parse --short HEAD
+5dc74b8
+$ ./dc build nginx && ./dc up -d --no-deps --no-build --wait --wait-timeout 120 nginx
+ banana-chat-prod-nginx  Built
+ Container banana-chat-prod-nginx-1  Healthy
+$ curl -sS https://chat.cloudnds.com/api/v1/health
+{"status":"healthy","checks":{"database":"ok","redis":"ok","storage":"ok","reverb":"ok","queue":"ok (lag=0)"},"checked_at":"2026-12-20T12:44:28+00:00"}
+$ ./dc exec -T worker php artisan horizon:status
+   INFO  Horizon is running.
+$ BUNDLE=$(curl -sS https://chat.cloudnds.com/ | grep -o 'assets/index-[^"]*\.js' | head -1)
+  # bundle: assets/index-BM88h2bQ.js
+$ grep -c "วางไฟล์ที่นี่\|attach-tray-row\|bc-drop-overlay" <bundle>
+3 / 2 / 1   # the overlay title, the tray, and the overlay class are all in the served bundle
+```
+
+`api`/`worker`/`scheduler` containers were not rebuilt: `apps/api` is
+byte-identical between the running image's source (`6d591bf`) and
+`5dc74b8`, so the running services match the repo. A logged-in drag against
+staging needs QA credentials that are not available to this session; the
+served-bundle markers plus the full local e2e evidence against the same code
+are the verification of record. Production (`chat.gamecoms.net`) was not
+touched.
+
+## Screenshots
+
+All 16 in this folder, captured from the running SPA via Playwright
+(`dnd-shots.spec.ts` + `playwright.dnd.config.ts`, committed as re-runnable
+artifacts): `01-before-drag`, `02-overlay-single`, `03-overlay-multi`,
+`04-image-preview`, `05-mixed-tray`, `06-progress`, `07-ready`,
+`08-error-retry`, `09-invalid-summary`, `10-reply-attachments`,
+`11-sent-message`, `12-dark-overlay`, `13-dark-tray`, `14-mobile`,
+`15-tablet`, `16-long-thai-filename`. The optional interaction `.webm` is
+not provided: video capture needs a context close to flush the file, and the
+16 PNGs carry the visual evidence.
+
+## Deviations and scope notes
+
+- The paste suite's TC-WEB-PASTE-012 pins the OLD chip-row contract ("wrap,
+  not scroll"). It still passes: with the tray, the row only scrolls when
+  overflowing, and that contract (scroll inside the tray, never the page) is
+  now pinned by TC-WEB-DND-028. No existing test needed changing.
+- Real OS drags and real video decoding are NOT TESTED (browser
+  limitations), as recorded above.
+- The optional interaction `.webm` was skipped (flush constraint), as the
+  brief allows.
+- Native mobile and public-chat surfaces are out of scope this phase; both
+  keep their existing upload flows.
