@@ -1,9 +1,9 @@
 # Permanent meeting links — test report (2026-12-21)
 
 Feature: permanent ("never expires") public meeting links (FR-MEET-001 / DEC-112).
-Commits `4d88072` (api), `f14a9ae` (shared contract), `24826e7` (web) plus the
-docs/test commit on `main`. **Not pushed, not deployed** — the lead reviews the
-diff before push.
+All commits pushed to origin/main. Staging deployed and verified 2026-12-21
+(migration applied, expiry route live, feature markers in the served bundle).
+Production deploy pending approval.
 
 ## What shipped
 
@@ -42,7 +42,10 @@ expiration" / "ไม่หมดอายุ") for permanent lobbies.
   permanent lobby card label) and `meeting-expiry-shots.spec.ts` 6 evidence
   shots below.
 - Regression check: `link-cards.spec.ts` **31 passed** after the
-  `MeetingLinkCard` change (the suite that covers meeting cards in chat).
+  `MeetingLinkCard` change (the suite that covers meeting cards in chat). In
+  one full-suite run `TC-WEB-LINK-002b` timed out waiting for the chat header
+  ("มินตรา"); it passed on isolated rerun and is unrelated to this feature (a
+  flake, not a regression).
 - Typecheck: `packages/shared`, `packages/api-client` and `apps/web` clean.
   (`packages/api-client` has one pre-existing error in `public-chat.test.ts`
   about `PublicChatVisitorRoom.kind`, reproduced on a clean tree via
@@ -82,9 +85,14 @@ interval '168 hours' WHERE expires_at IS NULL`), then
 - `create()` distinguishes explicit null from an absent key with
   `array_key_exists` — a plain `?? 168` would conflate "make it permanent"
   with "use the default".
-- The new endpoint is documented by FR/DEC reference in `openapi.yaml` rather
-  than an invented API number (the API-160..164 sequence has gaps; numbering
-  is the lead's call).
+- The new endpoint is API-165 in `openapi.yaml` and `PRODUCT_SPEC.md` (the
+  API-160..164 sequence has gaps; 165 is the next free number).
+- `expiry()` mutates with the same owner scope as `end()` and does not exclude
+  room-linked meetings that `index()` hides. Intended: the list exclusion is
+  presentation (the room UI surfaces those meetings), and `end()` already
+  mutates them. Effects are bounded and reversible — permanent is harmless (the
+  room lifecycle dominates room access), shortening below the room expiry
+  yields the same `meetingOrFail` 404 any expired meeting would.
 - Tests avoid `expectCarbon` (the installed pest-plugin-laravel only registers
   `toBeCollection`) and do not assert exact date strings: feature tests do not
   freeze time, so date equality uses a <5s tolerance. Post-`travel()` checks
