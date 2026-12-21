@@ -301,6 +301,73 @@ export async function openChat(page: Page) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// FR-MEET-001 / DEC-112 — permanent ("never expires") meeting links. A stateful meetings API
+// mock layered on installChatFixture: Playwright runs the newest page.route first, so anything
+// not a meetings path falls back to the base fixture. `expires_at: null` = never expires.
+// ---------------------------------------------------------------------------------------------
+export const MEET_NEVER = 'f'.repeat(64);
+export interface MeetingRow {
+  id: string; code: string; title: string;
+  expires_at: string | null; ended_at: string | null; created_at: string;
+}
+export async function installMeetingsFixture(page: Page) {
+  const server = {
+    rows: [
+      { id: 'm-perm', code: 'a'.repeat(64), title: 'Company meeting room', expires_at: null, ended_at: null, created_at: '2026-12-01T00:00:00Z' },
+      { id: 'm-expired', code: 'b'.repeat(64), title: 'Old review', expires_at: '2020-01-01T00:00:00Z', ended_at: null, created_at: '2020-01-01T00:00:00Z' },
+      { id: 'm-ended', code: 'd'.repeat(64), title: 'Finished standup', expires_at: '2099-01-01T00:00:00Z', ended_at: '2026-12-20T00:00:00Z', created_at: '2026-12-20T00:00:00Z' },
+      { id: 'm-live', code: 'e'.repeat(64), title: 'Sprint planning', expires_at: '2099-01-01T00:00:00Z', ended_at: null, created_at: '2026-12-21T00:00:00Z' },
+    ] as MeetingRow[],
+    posts: [] as Array<{ title: string; expires_in_hours: number | null }>,
+    expiryPuts: [] as Array<{ id: string; expires_in_hours: number | null }>,
+    expiryFailure: null as { status: number } | null,
+  };
+  await installChatFixture(page);
+  await page.route(/\/api\/v1\/meetings(\/|$)/, async route => {
+    const request = route.request();
+    const path = new URL(request.url()).pathname.replace('/api/v1', '');
+    if (path === '/meetings' && request.method() === 'GET') {
+      return route.fulfill({ json: { data: server.rows } });
+    }
+    if (path === '/meetings' && request.method() === 'POST') {
+      const body = request.postDataJSON() as { title: string; expires_in_hours: number | null };
+      server.posts.push(body);
+      const row: MeetingRow = {
+        id: `m-new-${server.posts.length}`, code: 'f'.repeat(64), title: body.title,
+        expires_at: body.expires_in_hours === null ? null : new Date(Date.now() + body.expires_in_hours * 3_600_000).toISOString(),
+        ended_at: null, created_at: new Date().toISOString(),
+      };
+      server.rows.unshift(row);
+      return route.fulfill({ status: 201, json: { data: row } });
+    }
+    if (server.expiryFailure !== null && request.method() === 'PUT') {
+      const failure = server.expiryFailure;
+      server.expiryFailure = null;
+      return route.fulfill({ status: failure.status, json: { error: { code: 'MEETING_ENDED', message: 'Synthetic' } } });
+    }
+    const expiry = path.match(/^\/meetings\/([^/]+)\/expiry$/);
+    if (expiry && request.method() === 'PUT') {
+      const row = server.rows.find(item => item.id === expiry[1]);
+      if (!row) return route.fulfill({ status: 404, json: { error: { code: 'NOT_FOUND', message: 'Synthetic' } } });
+      if (row.ended_at) return route.fulfill({ status: 409, json: { error: { code: 'MEETING_ENDED', message: 'Synthetic' } } });
+      const body = request.postDataJSON() as { expires_in_hours: number | null };
+      server.expiryPuts.push({ id: row.id, expires_in_hours: body.expires_in_hours });
+      row.expires_at = body.expires_in_hours === null ? null : new Date(Date.now() + body.expires_in_hours * 3_600_000).toISOString();
+      return route.fulfill({ json: { data: row } });
+    }
+    const end = path.match(/^\/meetings\/([^/]+)\/end$/);
+    if (end && request.method() === 'POST') {
+      const row = server.rows.find(item => item.id === end[1]);
+      if (row) row.ended_at = new Date().toISOString();
+      return route.fulfill({ status: 204 });
+    }
+    return route.fallback();
+  });
+  return server;
+}
+export const meetingArticle = (page: Page, title: string) => page.locator('.bc-meeting-list article').filter({ hasText: title });
+
+// ---------------------------------------------------------------------------------------------
 // FR-KAN-007 / FR-MSG-013 — ticket share, link cards, external preview. Layered ON TOP of
 // installChatFixture: Playwright runs the newest page.route first, and `route.fallback()` hands
 // anything not handled here to the base fixture (whose catch-all answers 204 to every non-GET,

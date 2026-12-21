@@ -117,7 +117,7 @@ components:
         id: {type: string}
         code: {type: string, pattern: '^[a-f0-9]{64}$'}
         title: {type: string, maxLength: 120}
-        expires_at: {type: string, format: date-time}
+        expires_at: {type: [string, 'null'], format: date-time, description: 'Null means the link never expires (FR-MEET-001 / DEC-112).'}
         ended_at: {type: [string, 'null'], format: date-time}
         created_at: {type: string, format: date-time}
     MeetingJoin:
@@ -590,7 +590,7 @@ paths:
               required: [title]
               properties:
                 title: {type: string, minLength: 1, maxLength: 120}
-                expires_in_hours: {type: integer, minimum: 1, maximum: 168, default: 168}
+                expires_in_hours: {type: [integer, 'null'], minimum: 1, maximum: 168, default: 168, description: 'Null creates a permanent link that never expires; an absent key keeps the 168h default (FR-MEET-001 / DEC-112).'}
       responses:
         '201':
           description: Meeting created
@@ -607,6 +607,32 @@ paths:
       responses:
         '204': {description: Ended}
         '404': {description: Not found or not creator in this workspace}
+  /meetings/{id}/expiry:
+    put:
+      summary: FR-MEET-001 / DEC-112 — Creator changes a meeting's expiry (null = never expires)
+      description: Owner-only; 409 once the meeting is ended. A DB-only operation, so like /end there is no calls.enabled guard.
+      parameters:
+        - {$ref: '#/components/parameters/workspaceSlug'}
+        - {name: id, in: path, required: true, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [expires_in_hours]
+              properties:
+                expires_in_hours: {type: [integer, 'null'], minimum: 1, maximum: 168, description: 'Null makes the link permanent; an integer sets a new expiry.'}
+      responses:
+        '200':
+          description: Updated meeting
+          content:
+            application/json:
+              schema: {type: object, properties: {data: {$ref: '#/components/schemas/PublicMeeting'}}}
+        '404': {description: Not found or not creator in this workspace}
+        '409': {description: Meeting already ended}
+        '422': {description: expires_in_hours missing or invalid}
+        '429': {description: Rate limit exceeded}
   /public-meetings/{code}:
     get:
       summary: API-162 — Public lobby and optional verified account identity
@@ -625,7 +651,7 @@ paths:
                     type: object
                     properties:
                       title: {type: string}
-                      expires_at: {type: string, format: date-time}
+                      expires_at: {type: [string, 'null'], format: date-time, description: 'Null means the link never expires (FR-MEET-001 / DEC-112).'}
                       capacity: {type: integer}
                       identity:
                         type: [object, 'null']
