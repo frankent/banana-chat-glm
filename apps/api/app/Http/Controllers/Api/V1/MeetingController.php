@@ -53,9 +53,11 @@ class MeetingController extends Controller
     public function create(Request $r)
     {
         $this->enabled();
-        $d = $r->validate(['title' => ['required', 'string', 'max:120'], 'expires_in_hours' => ['sometimes', 'integer', 'min:1', 'max:168']]);
+        $d = $r->validate(['title' => ['required', 'string', 'max:120'], 'expires_in_hours' => ['sometimes', 'nullable', 'integer', 'min:1', 'max:168']]);
         // FR-CALL-006 / DEC-057: the link snapshots the live capacity at creation.
-        $m = Meeting::create(['workspace_id' => $this->context->id(), 'created_by' => $r->user()->id, 'title' => $d['title'], 'code' => bin2hex(random_bytes(32)), 'expires_at' => now()->addHours($d['expires_in_hours'] ?? 168), 'capacity' => $this->capacity->group()]);
+        // FR-MEET-001 / DEC-112: explicit null = never expires; absent key keeps the 168h default.
+        $hours = array_key_exists('expires_in_hours', $d) ? $d['expires_in_hours'] : 168;
+        $m = Meeting::create(['workspace_id' => $this->context->id(), 'created_by' => $r->user()->id, 'title' => $d['title'], 'code' => bin2hex(random_bytes(32)), 'expires_at' => $hours === null ? null : now()->addHours($hours), 'capacity' => $this->capacity->group()]);
 
         return response()->json(['data' => $this->meetings->summary($m)], 201);
     }
@@ -66,6 +68,18 @@ class MeetingController extends Controller
         $this->meetings->end($m);
 
         return response()->noContent();
+    }
+
+    // FR-MEET-001 / DEC-112: owner-editable expiry. DB-only, so like end()
+    // there is no calls.enabled guard. Null = permanent; hours = new expiry.
+    public function expiry(Request $r, string $id)
+    {
+        $m = Meeting::where('workspace_id', $this->context->id())->where('created_by', $r->user()->id)->findOrFail($id);
+        abort_unless(! $m->ended_at, 409);
+        $d = $r->validate(['expires_in_hours' => ['present', 'nullable', 'integer', 'min:1', 'max:168']]);
+        $m->update(['expires_at' => $d['expires_in_hours'] === null ? null : now()->addHours($d['expires_in_hours'])]);
+
+        return response()->json(['data' => $this->meetings->summary($m)]);
     }
 
     public function show(Request $r, string $code)

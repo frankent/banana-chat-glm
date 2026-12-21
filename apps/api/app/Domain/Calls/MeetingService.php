@@ -15,7 +15,7 @@ class MeetingService
 
     public function available(Meeting $m): bool
     {
-        return ! $m->ended_at && $m->expires_at->isFuture() && DB::table('workspace_members as wm')
+        return ! $m->ended_at && (! $m->expires_at || $m->expires_at->isFuture()) && DB::table('workspace_members as wm')
             ->join('workspaces as w', 'w.id', '=', 'wm.workspace_id')->join('users as u', 'u.id', '=', 'wm.user_id')
             ->where('w.id', $m->workspace_id)->where('u.id', $m->created_by)->where('w.status', 'active')
             ->where('u.status', 'active')->where('u.must_change_password', false)->where('wm.status', 'active')->exists();

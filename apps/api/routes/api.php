@@ -224,6 +224,7 @@ Route::prefix('v1')->group(function (): void {
         Route::get('/meetings', [MeetingController::class, 'index']);
         Route::post('/meetings', [MeetingController::class, 'create'])->middleware('throttle:10,1');
         Route::post('/meetings/{id}/end', [MeetingController::class, 'end'])->whereUlid('id')->middleware('throttle:30,1');
+        Route::put('/meetings/{id}/expiry', [MeetingController::class, 'expiry'])->whereUlid('id')->middleware('throttle:30,1'); // FR-MEET-001 / DEC-112
         Route::get('/calls', [CallController::class, 'index']);
         Route::post('/rooms/{id}/calls', [CallController::class, 'start'])->whereUlid('id')->middleware('throttle:30,1');
         foreach (['join', 'leave', 'end', 'decline'] as $action) {

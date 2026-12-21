@@ -9,6 +9,7 @@ use App\Models\MeetingParticipant;
 use App\Models\User;
 use App\Models\Workspace;
 use Illuminate\Http\Client\Factory;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Storage;
@@ -281,4 +282,63 @@ test('TC-MEET-012 meeting join token metadata carries member avatars and null fo
     foreach ($meta['avatar'] as $avatarUrl) {
         expect($expiryOf($avatarUrl))->toBeGreaterThanOrEqual($claims->exp);
     }
+});
+
+// FR-MEET-001 / DEC-112: permanent public meeting links.
+test('TC-MEET-013 creation accepts null for a permanent link and rejects invalid hour values', function () {
+    $permanent = $this->postJson('/api/v1/meetings', ['title' => 'Daily standup', 'expires_in_hours' => null], $this->headers)->assertCreated()->json('data');
+    expect($permanent['expires_at'])->toBeNull();
+    $default = $this->postJson('/api/v1/meetings', ['title' => 'Ad-hoc review'], $this->headers)->assertCreated()->json('data');
+    expect(Carbon::parse($default['expires_at'])->isFuture())->toBeTrue();
+    expect(Carbon::parse($default['expires_at'])->diffInSeconds(now()->addHours(168), true))->toBeLessThan(5);
+    $this->postJson('/api/v1/meetings', ['title' => 'x', 'expires_in_hours' => 0], $this->headers)->assertStatus(422);
+    $this->postJson('/api/v1/meetings', ['title' => 'x', 'expires_in_hours' => 169], $this->headers)->assertStatus(422);
+    $this->postJson('/api/v1/meetings', ['title' => 'x', 'expires_in_hours' => 'next week'], $this->headers)->assertStatus(422);
+});
+
+test('TC-MEET-014 a permanent meeting stays joinable a year later and reconciliation leaves it alone', function () {
+    $m = $this->postJson('/api/v1/meetings', ['title' => 'Company meeting room', 'expires_in_hours' => null], $this->headers)->assertCreated()->json('data');
+    $this->travel(1, 'years');
+    expect(app(MeetingService::class)->available(Meeting::find($m['id'])))->toBeTrue();
+    $this->postJson('/api/v1/public-meetings/'.$m['code'].'/join', ['name' => 'Visitor'])->assertOk();
+    fakeMeetingMedia(fn ($r) => Http::response(str_ends_with($r->url(), 'ListRooms') ? ['rooms' => [['name' => 'meeting-'.$m['id']]]] : []));
+    app()->call([new ReconcileMeetings, 'handle']);
+    expect(Meeting::find($m['id'])->ended_at)->toBeNull();
+});
+
+test('TC-MEET-015 the owner can make a meeting permanent or revive it via the expiry endpoint', function () {
+    $m = meetingFixture($this);
+    $url = '/api/v1/public-meetings/'.$m['code'];
+    $this->getJson($url)->assertOk();
+    $converted = $this->putJson('/api/v1/meetings/'.$m['id'].'/expiry', ['expires_in_hours' => null], $this->headers)->assertOk()->json('data');
+    expect($converted['expires_at'])->toBeNull();
+    $revived = meetingFixture($this);
+    DB::table('meetings')->where('id', $revived['id'])->update(['expires_at' => now()->subSecond()]);
+    $this->getJson('/api/v1/public-meetings/'.$revived['code'])->assertStatus(410);
+    $this->putJson('/api/v1/meetings/'.$revived['id'].'/expiry', ['expires_in_hours' => 24], $this->headers)->assertOk();
+    $this->getJson('/api/v1/public-meetings/'.$revived['code'])->assertOk();
+    $ended = meetingFixture($this);
+    $this->postJson('/api/v1/meetings/'.$ended['id'].'/end', [], $this->headers)->assertNoContent();
+    $this->putJson('/api/v1/meetings/'.$ended['id'].'/expiry', ['expires_in_hours' => 24], $this->headers)->assertStatus(409);
+    $other = User::factory()->create();
+    $this->ws->members()->attach($other->id, ['role' => 'member']);
+    [, $otherToken] = loginAs($other);
+    $this->putJson('/api/v1/meetings/'.$m['id'].'/expiry', ['expires_in_hours' => 24], wsHeaders($otherToken, 'meetings'))->assertNotFound();
+    $this->putJson('/api/v1/meetings/'.$m['id'].'/expiry', [], $this->headers)->assertStatus(422);
+    $this->putJson('/api/v1/meetings/'.$m['id'].'/expiry', ['expires_in_hours' => 0], $this->headers)->assertStatus(422);
+    $this->putJson('/api/v1/meetings/'.$m['id'].'/expiry', ['expires_in_hours' => 169], $this->headers)->assertStatus(422);
+    $this->putJson('/api/v1/meetings/'.$m['id'].'/expiry', ['expires_in_hours' => 'soon'], $this->headers)->assertStatus(422);
+    $this->travel(1, 'years');
+    expect(app(MeetingService::class)->available(Meeting::find($m['id'])))->toBeTrue();
+    $this->getJson($url)->assertOk();
+});
+
+test('TC-MEET-016 permanent meetings report a null expiry in summaries and the lobby', function () {
+    $m = $this->postJson('/api/v1/meetings', ['title' => 'Standing room', 'expires_in_hours' => null], $this->headers)->assertCreated()->json('data');
+    expect($m['expires_at'])->toBeNull();
+    $list = $this->getJson('/api/v1/meetings', $this->headers)->assertOk()->json('data');
+    expect($list)->toHaveCount(1);
+    expect($list[0])->toHaveKey('expires_at')->and($list[0]['expires_at'])->toBeNull();
+    $lobby = $this->getJson('/api/v1/public-meetings/'.$m['code'])->assertOk()->json('data');
+    expect($lobby)->toHaveKey('expires_at')->and($lobby['expires_at'])->toBeNull();
 });
