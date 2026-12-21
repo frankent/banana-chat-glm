@@ -157,8 +157,9 @@ export class Endpoints {
   constructor(private readonly api: ApiClient) {}
 
   meetings(slug: string) { return this.api.request<PublicMeeting[]>('/api/v1/meetings', { workspaceSlug: slug }); }
-  createMeeting(slug: string, title: string, expires_in_hours: number) { return this.api.request<PublicMeeting>('/api/v1/meetings', { method: 'POST', workspaceSlug: slug, body: {title, expires_in_hours} }); }
+  createMeeting(slug: string, title: string, expires_in_hours: number | null) { return this.api.request<PublicMeeting>('/api/v1/meetings', { method: 'POST', workspaceSlug: slug, body: {title, expires_in_hours} }); }
   endMeeting(slug: string, id: string) { return this.api.request<void>(`/api/v1/meetings/${id}/end`, {method:'POST', workspaceSlug:slug}); }
+  updateMeetingExpiry(slug: string, id: string, hours: number | null) { return this.api.request<PublicMeeting>(`/api/v1/meetings/${id}/expiry`, {method:'PUT', workspaceSlug:slug, body:{expires_in_hours: hours}}); }
   meetingLobby(code: string) { return this.api.request<MeetingLobby>(`/api/v1/public-meetings/${code}`); }
   joinMeeting(code: string, name?: string, participant_token?: string) { return this.api.request<MeetingJoin>(`/api/v1/public-meetings/${code}/join`, {method:'POST', body:{name,participant_token}}); }
   leaveMeeting(code: string, participant_token: string) { return this.api.request<void>(`/api/v1/public-meetings/${code}/leave`, {method:'POST',body:{participant_token}}); }

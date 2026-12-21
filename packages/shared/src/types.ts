@@ -596,12 +596,12 @@ export interface RoomCall {
 }
 export interface CallJoin { call: RoomCall; token: string; url: string }
 
-/** FR-MEET-001..005 — public video meeting capabilities. */
+/** FR-MEET-001..005 — public video meeting capabilities. DEC-112: expires_at null = never expires. */
 export interface PublicMeeting {
-  id: string; code: string; title: string; expires_at: string; ended_at: string | null; created_at: string;
+  id: string; code: string; title: string; expires_at: string | null; ended_at: string | null; created_at: string;
 }
 export interface MeetingLobby {
-  title: string; expires_at: string; capacity: number; identity: {name: string; member: true} | null;
+  title: string; expires_at: string | null; capacity: number; identity: {name: string; member: true} | null;
 }
 export interface MeetingJoin {
   meeting: PublicMeeting; participant_id: string; participant_token: string;
