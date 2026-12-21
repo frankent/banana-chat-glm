@@ -16,10 +16,11 @@ export function MeetingsPage() {
     return () => clearInterval(timer);
   }, []);
   const [title, setTitle] = useState("");
-  const [hours, setHours] = useState(168);
+  const [hours, setHours] = useState<number | null>(168);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [copied, setCopied] = useState("");
+  const [expiryChoice, setExpiryChoice] = useState<Record<string, string>>({});
   const query = useQuery({
     queryKey: ["meetings", me?.id, slug],
     queryFn: () => endpoints.meetings(slug!),
@@ -65,12 +66,13 @@ export function MeetingsPage() {
         <label>
           Link expires after
           <select
-            value={hours}
-            onChange={(e) => setHours(Number(e.target.value))}
+            value={hours === null ? "null" : hours}
+            onChange={(e) => setHours(e.target.value === "null" ? null : Number(e.target.value))}
           >
             <option value={1}>1 hour</option>
             <option value={24}>24 hours</option>
             <option value={168}>7 days</option>
+            <option value="null">∞ Never expires</option>
           </select>
         </label>
         <button
@@ -102,7 +104,7 @@ export function MeetingsPage() {
       ) : (
         <div className="bc-meeting-list">
           {query.data.map((m) => {
-            const closed = !!m.ended_at || Date.parse(m.expires_at) <= now;
+            const closed = !!m.ended_at || (m.expires_at !== null && Date.parse(m.expires_at) <= now);
             const path = "/meet/" + m.code;
             return (
               <article key={m.id}>
@@ -116,7 +118,9 @@ export function MeetingsPage() {
                       ? "Ended"
                       : closed
                         ? "Expired"
-                        : "Expires " + new Date(m.expires_at).toLocaleString()}
+                        : m.expires_at === null
+                          ? "Never expires"
+                          : "Expires " + new Date(m.expires_at).toLocaleString()}
                   </p>
                 </div>
                 <div className="bc-meeting-actions">
@@ -159,6 +163,35 @@ export function MeetingsPage() {
                     </>
                   )}
                 </div>
+                {!m.ended_at && (
+                  <select
+                    aria-label={"Change expiration for " + m.title}
+                    value={expiryChoice[m.id] ?? ""}
+                    onChange={async (e) => {
+                      const v = e.target.value;
+                      if (v === "" || !slug) return;
+                      setExpiryChoice((c) => ({ ...c, [m.id]: v }));
+                      try {
+                        await endpoints.updateMeetingExpiry(slug, m.id, v === "null" ? null : Number(v));
+                        await refresh();
+                      } catch {
+                        setError("Could not update the meeting expiration. Please try again.");
+                      } finally {
+                        setExpiryChoice((c) => {
+                          const next = { ...c };
+                          delete next[m.id];
+                          return next;
+                        });
+                      }
+                    }}
+                  >
+                    <option value="">Change expiration…</option>
+                    <option value={1}>1 hour</option>
+                    <option value={24}>24 hours</option>
+                    <option value={168}>7 days</option>
+                    <option value="null">∞ Never</option>
+                  </select>
+                )}
                 {!closed && (
                   <input
                     aria-label={"Meeting link for " + m.title}

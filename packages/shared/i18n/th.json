@@ -369,6 +369,7 @@
   "chat.ticketUnassigned": "ยังไม่มอบหมาย",
   "chat.ticketDue": "กำหนด {time}",
   "chat.meetingCardExpires": "หมดอายุ {time}",
+  "chat.meetingCardNever": "ไม่หมดอายุ",
   "chat.meetingCardCapacity": "สูงสุด {count} คน",
   "chat.meetingJoin": "เข้าร่วม",
   "chat.meetingEnded": "ประชุมสิ้นสุดแล้ว",

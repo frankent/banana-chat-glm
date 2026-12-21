@@ -43,7 +43,7 @@ export function MeetingLinkCard({ code, href }: { code: string; href: string }) 
       <span className="bc-linkcard-body">
         <span className="bc-linkcard-title" data-testid="meeting-link-title">{m.title}</span>
         <span className="bc-linkcard-meta">
-          <span>{text('chat.meetingCardExpires').replace('{time}', new Date(m.expires_at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }))}</span>
+          <span>{m.expires_at === null ? text('chat.meetingCardNever') : text('chat.meetingCardExpires').replace('{time}', new Date(m.expires_at).toLocaleString(locale, { dateStyle: 'medium', timeStyle: 'short' }))}</span>
           <span>{text('chat.meetingCardCapacity').replace('{count}', String(m.capacity))}</span>
         </span>
       </span>

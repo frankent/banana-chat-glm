@@ -369,6 +369,7 @@
   "chat.ticketUnassigned": "Unassigned",
   "chat.ticketDue": "Due {time}",
   "chat.meetingCardExpires": "Expires {time}",
+  "chat.meetingCardNever": "No expiration",
   "chat.meetingCardCapacity": "Up to {count} people",
   "chat.meetingJoin": "Join",
   "chat.meetingEnded": "Meeting ended",
