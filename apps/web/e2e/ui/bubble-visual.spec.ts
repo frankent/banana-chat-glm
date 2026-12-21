@@ -20,6 +20,9 @@ for (const width of [390, 1440]) {
       expect(quote!.height).toBeLessThan(70);
     }
     expect((await page.locator('[data-seq="36"] .bc-message-bubble').boundingBox())!.height).toBeLessThan(55);
+    // FR-PROF-009 — the clickable sender name keeps line height (40px button geometry would puff the bubble)
+    const nameBox = await page.locator('[data-seq="37"] [data-testid="profile-name-button"]').boundingBox();
+    expect(nameBox!.height).toBeLessThan(24);
     const gaps = await page.locator('.bc-message-bubble').evaluateAll(bubbles => bubbles.map(bubble => bubble.getBoundingClientRect().bottom - bubble.querySelector('.bc-message-footer')!.getBoundingClientRect().bottom));
     expect(Math.max(...gaps)).toBeLessThan(12);
     expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth)).toBeLessThanOrEqual(1);

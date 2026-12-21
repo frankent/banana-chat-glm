@@ -13,6 +13,7 @@
 #root :is(button, a.bc-primary, label.bc-board-secondary):not(:where(
   .bc-brand, .bc-sidebar-shade, .bc-ticket-shade, .bc-ticket-open,
   .bc-ai-entry, .bc-search, .bc-reply-quote, .bc-file-preview,
+  .bc-message-bubble .bc-profile-trigger.is-name,
   [data-testid="attachment-file"], [data-testid="search-result-message"],
   [data-testid="search-result-file"], [class~="text-left"],
   /* Reactions own compact visuals and accessible hit areas. */
