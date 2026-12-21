@@ -62,6 +62,16 @@ expiration" / "ไม่หมดอายุ") for permanent lobbies.
 | `05-meeting-card-never.png` | Chat meeting card for a null-expiry lobby: "ไม่หมดอายุ", no date |
 | `06-meetings-mobile.png` | Meetings page at 390×844 |
 
+## Rollback caveat
+
+Rolling the api image back to pre-DEC-112 while permanent rows
+(`expires_at IS NULL`) exist makes the old `available()` call
+`null->isFuture()` — lobby/join 500 on those meetings (ReconcileMeetings
+survives; it catches per-meeting Throwables and only logs). A complete
+rollback is: backfill (`UPDATE meetings SET expires_at = created_at +
+interval '168 hours' WHERE expires_at IS NULL`), then
+`php artisan migrate:rollback --step=1`, then restore the saved image.
+
 ## Notes / deviations
 
 - The migration uses raw `ALTER TABLE ... DROP NOT NULL` / `SET NOT NULL` DDL

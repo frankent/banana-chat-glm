@@ -609,7 +609,7 @@ paths:
         '404': {description: Not found or not creator in this workspace}
   /meetings/{id}/expiry:
     put:
-      summary: FR-MEET-001 / DEC-112 — Creator changes a meeting's expiry (null = never expires)
+      summary: API-165 — Creator changes a meeting's expiry (null = never expires, FR-MEET-001 / DEC-112)
       description: Owner-only; 409 once the meeting is ended. A DB-only operation, so like /end there is no calls.enabled guard.
       parameters:
         - {$ref: '#/components/parameters/workspaceSlug'}
