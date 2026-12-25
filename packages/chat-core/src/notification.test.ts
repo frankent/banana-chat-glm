@@ -1,5 +1,5 @@
-import { describe, it, expect } from 'vitest';
-import { NotificationGate, unreadTitle, DesktopNotificationGate, desktopNotificationBody } from './notification.js';
+import { describe, it, expect, vi } from 'vitest';
+import { NotificationGate, unreadTitle, workspaceUnreadTotal, syncAppBadge, DesktopNotificationGate, desktopNotificationBody } from './notification.js';
 describe('TC-NOTI-025 browser attention', () => {
   it('deduplicates events, suppresses focused room and disabled sound', () => {
     const gate = new NotificationGate();
@@ -19,6 +19,27 @@ describe('TC-NOTI-025 browser attention', () => {
     expect(unreadTitle([{total_unread:0}], 'TryCatch')).toBe('TryCatch');
     expect(unreadTitle([{total_unread:3}], null)).toBe('(3) Banana Chat');
     expect(unreadTitle([{total_unread:3}], undefined)).toBe('(3) Banana Chat');
+  });
+});
+
+describe('TC-NOTI-066 app icon badge (FR-NOTI-007 / DEC-113)', () => {
+  const target = () => ({ setAppBadge: vi.fn(async (_count: number) => {}), clearAppBadge: vi.fn(async () => {}) });
+  it('sums every workspace and ignores negative counts', () => {
+    expect(workspaceUnreadTotal([{total_unread:3},{total_unread:4},{total_unread:-2}])).toBe(7);
+  });
+  it('sets the badge for a positive count and clears it at zero', () => {
+    const t = target();
+    syncAppBadge(t, 7);
+    expect(t.setAppBadge).toHaveBeenCalledWith(7);
+    syncAppBadge(t, 0);
+    expect(t.clearAppBadge).toHaveBeenCalledTimes(1);
+  });
+  it('is a no-op without the Badging API and swallows rejection', async () => {
+    expect(() => syncAppBadge({}, 3)).not.toThrow();
+    const setAppBadge = vi.fn(() => Promise.reject(new Error('NotAllowedError')));
+    syncAppBadge({ setAppBadge }, 3);
+    await Promise.resolve();
+    expect(setAppBadge).toHaveBeenCalled();
   });
 });
 

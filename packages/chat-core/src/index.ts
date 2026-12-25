@@ -44,8 +44,8 @@ export type { TranslationCache, TranslationEntry, TranslationRecord, Translation
 export { continuesMessage } from './message-layout.js';
 export { roomListTime, roomPreviewText } from './room-list-presentation.js';
 export type { RoomListTime, RoomPreviewOptions } from './room-list-presentation.js';
-export { NotificationGate, DesktopNotificationGate, desktopNotificationBody, unreadTitle } from './notification.js';
-export type { AlertKind } from './notification.js';
+export { NotificationGate, DesktopNotificationGate, desktopNotificationBody, unreadTitle, workspaceUnreadTotal, syncAppBadge } from './notification.js';
+export type { AlertKind, AppBadgeTarget } from './notification.js';
 export { PrivacyLock, PRIVACY_MODE_STORAGE_KEY, MAX_PRIVACY_SUSPENSION_MS, parsePrivacyModeMirror, privacyModeMirrorValue } from './privacy-lock.js';
 export { ticketKey, deadlineState } from './kanban.js';
 export { CallAttempt, canRingCall } from './call.js';

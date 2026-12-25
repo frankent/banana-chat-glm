@@ -19,9 +19,30 @@ export class NotificationGate {
  * No active workspace (or logged out) falls back to the product name.
  */
 export function unreadTitle(workspaces: ReadonlyArray<{total_unread: number}>, activeWorkspaceName?: string | null): string {
-  const count = workspaces.reduce((sum, workspace) => sum + Math.max(0, workspace.total_unread), 0);
+  const count = workspaceUnreadTotal(workspaces);
   const label = activeWorkspaceName ?? 'Banana Chat';
   return `${count > 0 ? `(${count}) ` : ''}${label}`;
+}
+
+/** FR-NOTI-007: the cross-workspace unread total shown by the title and the app badge. */
+export function workspaceUnreadTotal(workspaces: ReadonlyArray<{total_unread: number}>): number {
+  return workspaces.reduce((sum, workspace) => sum + Math.max(0, workspace.total_unread), 0);
+}
+
+/** The Badging API subset of `navigator`; both methods are absent where unsupported. */
+export interface AppBadgeTarget {
+  setAppBadge?: (count: number) => Promise<void>;
+  clearAppBadge?: () => Promise<void>;
+}
+
+/**
+ * FR-NOTI-007 / DEC-113 — unread count on the installed web app's icon.
+ * Best effort: a browser may reject (Safari without notification permission),
+ * and a badge failure must never surface to the user.
+ */
+export function syncAppBadge(target: AppBadgeTarget, count: number): void {
+  const request = count > 0 ? target.setAppBadge?.(count) : target.clearAppBadge?.();
+  request?.catch(() => {});
 }
 
 /** Alert kinds carried by EVT-063 `notification.alert` (NotificationAlert.php:36). */

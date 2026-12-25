@@ -9,7 +9,7 @@ import { PublicChatRoomPage } from "./pages/PublicChatRoomPage";
 import { CallProvider } from "./components/calls/CallProvider";
 import { BoardPage } from "./pages/BoardPage";
 import { unlockNotificationAudio } from "./lib/notification-audio";
-import { unreadTitle } from "@banana-chat/chat-core";
+import { syncAppBadge, unreadTitle, workspaceUnreadTotal } from "@banana-chat/chat-core";
 import { useEffect } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { QueryClientProvider } from "@tanstack/react-query";
@@ -35,6 +35,10 @@ function SessionGate({ children }: { children: React.ReactNode }) {
       status === "authenticated" ? currentWorkspace?.workspace.name : null,
     );
   }, [workspaces, status, currentWorkspace, enabled, covered]);
+  // FR-NOTI-007 / DEC-113: cleared on logout and under privacy mode, like the title.
+  useEffect(() => {
+    syncAppBadge(navigator, status === "authenticated" && !enabled && !covered ? workspaceUnreadTotal(workspaces) : 0);
+  }, [workspaces, status, enabled, covered]);
   useEffect(() => {
     const unlock = (event: Event) => {
       if (event.isTrusted) unlockNotificationAudio();
