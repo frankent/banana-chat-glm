@@ -37,3 +37,11 @@ The Dock icon itself has not been checked on a Mac.
    Chrome/Edge: Install Banana Chat.
 2. Have another user send a message while the app is in the background.
 3. The Dock icon shows the count; reading the message clears it.
+
+## Deploy record
+
+- **Staging** (`chat.cloudnds.com`): deployed at `9f116ef`, `nginx` only.
+  Health ok, home 200, WebSocket 101, served bundle contains `setAppBadge`,
+  Reverb and Firebase build settings unchanged. Rollback image:
+  `banana-chat-rollback-nginx:1ff7d81`.
+- **Production** (`chat.gamecoms.net`): not yet deployed (SSH needs a password).
